@@ -6,7 +6,7 @@ edits files, or in the next briefing after a commit touched a watched path.
 
 The answer is built in the spec's order, with triggered entries above all:
 
-    0. Triggered   open reminders/requirements a commit touched (milestone 4 sets these)
+    0. Triggered   open reminders/requirements a reported commit touched, with the commit and file
     1. Rules       active decisions of the project and its group's global ones
     2. Requirements  open and in progress, by priority, then due date
     3. Due reminders  no due date, due already, due within 3 days, or snooze ended
@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from .entries import COLS, FROM, PRIORITY_ORDER, _default_project, _visibility, attention_flags, \
     resolve_project, search, short_id
+from .commits import trigger_details
 from .errors import InvalidArgument
 from .model import Caller
 
@@ -171,7 +172,13 @@ async def get_briefing(
     open_work = by_kind["requirement"] + by_kind["reminder"]
     triggered = [r for r in open_work if r["triggered_at"]]
     trig_ids = {r["id"] for r in triggered}
-    parts = [Part("Triggered by a commit", take(sorted(triggered, key=lambda r: r["triggered_at"], reverse=True), kind=True))]
+    trig_items = take(sorted(triggered, key=lambda r: r["triggered_at"], reverse=True), kind=True)
+    details = await trigger_details(conn, [i.id for i in trig_items])
+    for i in trig_items:
+        if t := details.get(i.id):
+            subject = (t["message"] or "").split("\n", 1)[0][:80]
+            i.note = f"commit {t['sha'][:10]} touched {t['trigger_path']}" + (f" (\"{subject}\")" if subject else "")
+    parts = [Part("Triggered by a commit", trig_items)]
 
     parts.append(Part("Rules", take(sorted(by_kind["decision"], key=lambda r: (prio(r), -r["updated_at"].timestamp())))))
 

@@ -58,7 +58,21 @@
   {% if e.commits %}
   <div class="h">Commits</div>
   {% for c in e.commits %}
-    <div class="commit"><span class="sha">{{ c.sha[:8] }}</span><span class="m">{{ c.message or 'not imported yet' }}</span><span class="when">{{ c.committed_at|ago if c.committed_at }}</span></div>
+    <div class="commit"><span class="sha">{{ c.sha[:8] }}</span>
+      <span class="m">{{ (c.message or 'not reported yet').splitlines()[0] }}{% if c.triggered_by %}<span class="trig">touched {{ c.triggered_by }}</span>{% endif %}</span>
+      <span class="when">{{ c.committed_at|ago if c.committed_at }}</span></div>
+  {% endfor %}
+  {% endif %}
+
+  {% if e.suggested_commits %}
+  <div class="h">Suggested commits <span style="font-weight:400;color:var(--text-3)">· within 2 hours, matching paths</span></div>
+  {% for c in e.suggested_commits %}
+    <form class="commit" hx-post="/entries/{{ e.short_id }}/commits" hx-target="#detail">
+      <input type="hidden" name="sha" value="{{ c.full_sha }}">
+      <span class="sha">{{ c.sha[:8] }}</span>
+      <span class="m">{{ c.subject }}<span class="trig">{{ c.matching_files|join(', ') }}</span></span>
+      <button class="btn sm">Link</button>
+    </form>
   {% endfor %}
   {% endif %}
 

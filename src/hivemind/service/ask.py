@@ -100,8 +100,8 @@ async def _commits(conn, ids: list) -> dict:
     rows = (await conn.execute(text("""
         SELECT ec.entry_id, ec.sha, c.message, c.committed_at, c.files
           FROM entry_commits ec
-          JOIN entries e ON e.id = ec.entry_id
-          LEFT JOIN commits c ON c.sha = ec.sha AND c.project_id IS NOT DISTINCT FROM e.project_id
+          LEFT JOIN LATERAL (SELECT message, committed_at, author, files FROM commits
+                              WHERE commits.sha = ec.sha LIMIT 1) c ON true
          WHERE ec.entry_id = ANY(:ids)
          ORDER BY c.committed_at DESC NULLS LAST
     """), {"ids": ids})).mappings().all()

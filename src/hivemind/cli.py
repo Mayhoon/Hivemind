@@ -22,7 +22,6 @@ def main(argv: list[str] | None = None) -> None:
     pr.add_argument("name", nargs="?")
     pr.add_argument("--group", default="private")
     pr.add_argument("--description", default="")
-    pr.add_argument("--repo-url")
 
     c = sub.add_parser("client", help="Create a client and print its token (shown once).")
     c.add_argument("name")
@@ -54,8 +53,7 @@ async def _admin(args) -> None:
         async with db.engine().begin() as conn:
             if args.cmd == "project":
                 r = await admin.create_project(conn, root, args.slug, args.name or args.slug,
-                                               group=args.group, description=args.description,
-                                               repo_url=args.repo_url)
+                                               group=args.group, description=args.description)
                 print(f"created project {r['slug']}")
             elif args.cmd == "client":
                 r, token = await admin.create_client(

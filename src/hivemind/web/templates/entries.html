@@ -7,7 +7,7 @@
     <div class="right">
       {% if snippet is defined %}
       <button type="button" class="btn ghost" onclick="document.getElementById('snippet-dialog').showModal()"
-              title="Instructions for this repository's CLAUDE.md or AGENTS.md">Agent snippet</button>
+              title="Instructions for CLAUDE.md or AGENTS.md, and the commit hook">Agent setup</button>
       {% endif %}
       <a class="btn primary" href="/entries/new?{{ qs() }}" hx-get="/entries/new?project={{ f.project if f.project != 'global' }}&kind={{ f.kind }}"
          hx-target="#detail" hx-push-url="false" id="new-entry">+ New entry <kbd>C</kbd></a>
@@ -21,7 +21,7 @@
     <input id="q" name="q" value="{{ f.q }}" placeholder="Search titles, bodies and tags — names, IDs, plain words" autocomplete="off">
     {% for k in ('project', 'kind', 'tag') %}{% if f[k] %}<input type="hidden" name="{{ k }}" value="{{ f[k] }}">{% endif %}{% endfor %}
     {% if f.state != 'open' %}<input type="hidden" name="state" value="{{ f.state }}">{% endif %}
-    <span class="meta">keyword search · semantic arrives in milestone 3</span>
+    {% set sem = semantic_status() %}<span class="meta" title="{{ sem.title }}">{{ 'keyword and meaning' if sem.state == 'ok' else 'keywords only' }}</span>
   </form>
 
   <div class="bar">
@@ -48,9 +48,13 @@
   <h2>Agent snippet for {{ f.project }}</h2>
   <p style="color:var(--text-3);margin:-8px 0 10px">Paste into the repository's <code>CLAUDE.md</code> or <code>AGENTS.md</code>, so agents ask for a briefing before they start.</p>
   <pre class="snippet" id="snippet-text">{{ snippet }}</pre>
+  <h2 style="margin-top:18px">Commit hook</h2>
+  <p style="color:var(--text-3);margin:-8px 0 10px">Reports pushed commits, so reminders watching their files reach the next briefing. Never blocks a push. Once per clone:</p>
+  <pre class="snippet" id="hook-text">{{ hook_setup }}</pre>
   <div class="actions" style="margin-top:12px"><span style="flex:1"></span>
     <button type="button" class="btn ghost" onclick="this.closest('dialog').close()">Close</button>
-    <button type="button" class="btn primary" onclick="navigator.clipboard.writeText(document.getElementById('snippet-text').textContent);toast('Snippet copied')">Copy</button>
+    <button type="button" class="btn ghost" onclick="navigator.clipboard.writeText(document.getElementById('hook-text').textContent);toast('Hook setup copied')">Copy hook setup</button>
+    <button type="button" class="btn primary" onclick="navigator.clipboard.writeText(document.getElementById('snippet-text').textContent);toast('Snippet copied')">Copy snippet</button>
   </div>
 </dialog>
 {% endif %}

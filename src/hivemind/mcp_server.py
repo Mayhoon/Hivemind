@@ -1,8 +1,8 @@
 """The MCP side: tools agents use to read and write the shared memory.
 
-Milestones 1 to 3: the create, get, update and status tools, link_entries,
-list_projects, hybrid search, get_briefing with its resource, and ask.
-recent_commits follows in milestone 4.
+The spec's 13 tools: get_briefing (also a resource), ask, search,
+get_entry, list_projects, recent_commits, and the create, update, status and
+link tools. Commits arrive through the hook's POST /api/commits, not MCP.
 
 Tool descriptions cost context in every agent session, so each docstring says
 when to use the tool and no more.
@@ -21,7 +21,7 @@ from pydantic import Field
 
 from . import __version__, db
 from .auth import HivemindTokenVerifier
-from .service import Caller, HivemindError, admin, ask as ask_service, briefing, entries
+from .service import Caller, HivemindError, admin, ask as ask_service, briefing, commits, entries
 from .snippet import INSTRUCTIONS
 
 Project = Annotated[str | None, Field(description="Project slug. Omit to use this client's default project.")]
@@ -107,6 +107,18 @@ def build_mcp(public_url: str | None = None) -> FastMCP:
     async def get_entry(id: Annotated[str, Field(description="Entry id or its 8-character short id.")]) -> dict:
         """Full entry with its links, linked commits and the last 5 versions."""
         return await _run(entries.get_entry, id)
+
+    @mcp.tool
+    async def recent_commits(
+        project: Project = None,
+        since: Annotated[datetime | None, Field(description="Only commits made since then.")] = None,
+        path: Annotated[str | None, Field(description="Only commits touching this path or glob.")] = None,
+        unlinked_only: Annotated[bool, Field(description="Leave out commits a change entry already claims.")] = False,
+        limit: Annotated[int, Field(ge=1, le=100)] = 30,
+    ) -> list[dict]:
+        """Pushed commits with their files and linked entries, newest first. Use unlinked_only to find the SHAs to pass to record_change."""
+        return await _run(commits.recent_commits, project, since=since, path=path,
+                          unlinked_only=unlinked_only, limit=limit)
 
     @mcp.tool
     async def list_projects() -> list[dict]:

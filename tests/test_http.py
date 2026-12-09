@@ -3,10 +3,13 @@ Claude Code and Cursor reach it, plus the web UI's guards."""
 
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
+from pathlib import Path
 
 import httpx
 import pytest
@@ -67,7 +70,7 @@ async def test_mcp_round_trip(server, world):
     token = world["agent-b"]["token"]
     async with Client(f"{server}/mcp", auth=BearerAuth(token)) as c:
         names = {t.name for t in await c.list_tools()}
-        assert names == {"get_briefing", "ask", "search", "get_entry", "list_projects", "record_change",
+        assert names == {"get_briefing", "ask", "search", "recent_commits", "get_entry", "list_projects", "record_change",
                          "add_requirement", "add_reminder", "record_decision", "update_entry",
                          "set_status", "link_entries"}
         assert "get_briefing" in (c.instructions or "")
@@ -132,3 +135,78 @@ async def test_web_login_and_guards(server):
         # Cross-site writes and foreign Host headers are refused.
         assert web.post("/entries", data={"title": "x"}, headers={"Origin": "https://evil.example"}).status_code == 403
         assert web.get("/entries", headers={"Host": "evil.example"}).status_code == 403
+
+
+async def test_report_endpoint(server, world):
+    token = world["agent-a"]["token"]
+    sha = "4" * 40
+    log = f"\x1e{sha}\x1fMax\x1f2026-12-09T12:00:00+01:00\x1fTouch the README\x1f\n\nREADME.md\n"
+    r = httpx.post(f"{server}/api/commits", content=log.encode(), headers={"X-Hivemind-Project": "deltistore"})
+    assert r.status_code == 401
+    h = {"Authorization": f"Bearer {token}", "X-Hivemind-Project": "deltistore", "X-Hivemind-Repo": "shop"}
+    r = httpx.post(f"{server}/api/commits", content=log.encode(), headers=h)
+    assert r.status_code == 200 and r.json()["new"] == 1
+    r = httpx.post(f"{server}/api/commits", json={"project": "deltistore", "commits": [
+        {"sha": "5" * 40, "committed_at": "2026-12-09T13:00:00Z", "files": ["a.py"]}]},
+        headers={"Authorization": f"Bearer {token}"})
+    assert r.json()["new"] == 1
+    bad = httpx.post(f"{server}/api/commits", content=b"garbage\x1e1\x1f2", headers=h)
+    assert bad.status_code == 400 and bad.json()["error"] == "invalid_argument"
+
+    hook = httpx.get(f"{server}/hooks/pre-push")
+    assert hook.status_code == 200 and hook.text.startswith("#!/bin/sh") and "\r" not in hook.text
+
+
+def _sh():
+    """Git's own sh runs hooks; find it the way git would (Git for Windows ships one)."""
+    if os.name != "nt":
+        return shutil.which("sh")
+    git = shutil.which("git")
+    cand = Path(git).resolve().parents[1] / "bin" / "sh.exe" if git else None
+    return str(cand) if cand and cand.exists() else None
+
+
+@pytest.mark.skipif(not shutil.which("git") or not _sh() or not shutil.which("curl"), reason="needs git, sh and curl")
+async def test_the_hook_reports_a_real_push(server, world):
+    from hivemind import db
+    from hivemind.service import commits as commits_service
+
+    def git(*args, cwd):
+        return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        remote, work = Path(tmp) / "remote.git", Path(tmp) / "work"
+        git("init", "--bare", "-q", str(remote), cwd=tmp)
+        git("clone", "-q", str(remote), str(work), cwd=tmp)
+        for k, v in (("user.name", "Hook Test"), ("user.email", "hook@test.invalid"), ("hivemind.url", server),
+                     ("hivemind.project", "hivemind"), ("hivemind.token", world["hm-only"]["token"]),
+                     ("core.autocrlf", "false")):
+            git("config", k, v, cwd=work)
+        hook = work / ".git" / "hooks" / "pre-push"
+        hook.write_bytes(httpx.get(f"{server}/hooks/pre-push").content)
+        hook.chmod(0o755)
+
+        (work / "src").mkdir()
+        (work / "src" / "app.py").write_text("print(1)\n")
+        git("add", ".", cwd=work)
+        git("commit", "-q", "-m", "First commit\n\nWith a body.", cwd=work)
+        (work / "notes.md").write_text("n\n")
+        git("add", ".", cwd=work)
+        git("commit", "-q", "-m", "Second commit", cwd=work)
+        git("push", "-q", "origin", "HEAD:refs/heads/main", cwd=work)
+        heads = git("log", "--format=%H", cwd=work).split()
+
+        # A second push sends only the new commit.
+        (work / "src" / "app.py").write_text("print(2)\n")
+        git("commit", "-q", "-am", "Third commit", cwd=work)
+        git("push", "-q", "origin", "HEAD:refs/heads/main", cwd=work)
+        third = git("rev-parse", "HEAD", cwd=work)
+
+    async with db.engine().connect() as conn:
+        got = await commits_service.recent_commits(conn, world["hm-only"]["caller"], "hivemind")
+    by_sha = {c["full_sha"]: c for c in got}
+    assert set(heads + [third]) <= set(by_sha)
+    first = by_sha[heads[-1]]
+    assert first["subject"] == "First commit" and first["files"] == ["src/app.py"]
+    assert first["branch"] == "main" and first["repo"] == "work" and first["reported_by"] == "hm-only"
+    assert by_sha[third]["files"] == ["src/app.py"]

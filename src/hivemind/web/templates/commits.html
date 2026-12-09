@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% set active = 'commits' %}
+{% block title %}Commits · {{ project or 'Hivemind' }} · Hivemind{% endblock %}
+{% block appclass %}two{% endblock %}
+{% block content %}
+<section class="main">
+  <div class="top">
+    <span class="crumb">{{ project or 'No project' }} / <b>Commits</b></span>
+    <div class="right">
+      <span class="seg">
+        <a href="/commits?project={{ project }}" class="{{ 'on' if not unlinked }}">All</a>
+        <a href="/commits?project={{ project }}&unlinked=1" class="{{ 'on' if unlinked }}" title="Not attached to any change entry">Unlinked</a>
+      </span>
+    </div>
+  </div>
+  <div class="page" style="max-width:none">
+    <p class="sub">Pushed commits, as the pre-push hook reported them. Hivemind keeps no copy of any repository.</p>
+    {% if commits %}
+    <div class="clist">
+      {% for c in commits %}
+      <div class="crow">
+        <span class="sha" title="{{ c.full_sha }}">{{ c.sha[:8] }}</span>
+        <span class="s" title="{{ c.subject }}">{{ c.subject or '(no message)' }}</span>
+        <span class="when" title="{{ c.committed_at|date }}">{{ c.committed_at|ago }}</span>
+        <span class="meta">{{ c.author }}{% if c.repo %} · {{ c.repo }}{% endif %}{% if c.branch %} · {{ c.branch }}{% endif %}{% if c.reported_by %} · reported by {{ c.reported_by }}{% endif %}</span>
+        {% if c.files %}<span class="files" title="{{ c.files|join('\n') }}">{{ c.files|length + (c.files_more or 0) }} file{{ 's' if (c.files|length + (c.files_more or 0)) != 1 }}: {{ c.files[:6]|join('  ') }}{{ ' …' if c.files|length > 6 or c.files_more }}</span>{% endif %}
+        {% if c.entries %}<span class="ents">
+          {% for e in c.entries %}<a class="ent {{ 'trig' if e.triggered_by }}" href="/entries/{{ e.id }}?project={{ project }}"
+             title="{{ e.kind }} · {{ e.status|replace('_',' ') }}{{ ' · triggered by ' ~ e.triggered_by if e.triggered_by }}{{ ' · ' ~ e.source }}"><span class="sid">{{ e.id }}</span>{{ e.title }}</a>{% endfor %}
+        </span>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="card">
+      <p style="margin:0 0 6px;color:var(--text-2)">{{ 'No unlinked commits.' if unlinked else 'No commits reported for this project yet.' }}</p>
+      {% if not unlinked %}<p style="margin:0;color:var(--text-3)">Install the commit hook in each clone: open the project's entries and press <b>Agent setup</b>.</p>{% endif %}
+    </div>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

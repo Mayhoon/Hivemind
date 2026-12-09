@@ -174,19 +174,26 @@ async def get_entry(conn: AsyncConnection, caller: Caller, entry_id: str, *, his
     d["links"] = [
         {"direction": r["dir"], "relation": r["relation"], **entry_dict(r, full=False)} for r in links
     ]
+    # Joined on the SHA alone: a global entry has no project, while the
+    # commit that triggered it belongs to one.
     commits = (await conn.execute(text("""
-        SELECT ec.sha, ec.source, c.message, c.committed_at, c.author, c.files
+        SELECT ec.sha, ec.source, ec.trigger_path, c.message, c.committed_at, c.author, c.files
           FROM entry_commits ec
-          LEFT JOIN commits c ON c.sha = ec.sha AND c.project_id IS NOT DISTINCT FROM :p
+          LEFT JOIN LATERAL (SELECT message, committed_at, author, files FROM commits
+                              WHERE commits.sha = ec.sha LIMIT 1) c ON true
          WHERE ec.entry_id = :i
-         ORDER BY c.committed_at DESC NULLS LAST
-    """), {"i": row["id"], "p": row["project_id"]})).mappings().all()
+         ORDER BY c.committed_at DESC NULLS LAST, ec.linked_at DESC
+    """), {"i": row["id"]})).mappings().all()
     d["commits"] = [
         {"sha": r["sha"][:10], "source": r["source"], "message": r["message"],
          "committed_at": _iso(r["committed_at"]), "author": r["author"],
-         "files": list(r["files"]) if r["files"] else None}
+         "files": list(r["files"])[:30] if r["files"] else None,
+         **({"triggered_by": r["trigger_path"]} if r["trigger_path"] else {})}
         for r in commits
     ]
+    from .commits import suggestions   # commits imports this module
+    if sugg := await suggestions(conn, caller, row):
+        d["suggested_commits"] = sugg
     hist = (await conn.execute(text("""
         SELECT h.version, h.changed_at, h.title, h.body, h.status, c.name AS changed_by
           FROM entry_history h JOIN clients c ON c.id = h.changed_by
@@ -513,10 +520,11 @@ async def create_entry(
         await link_entries(conn, caller, str(new_id), target, "implements")
     for target in supersedes or ():
         await link_entries(conn, caller, str(new_id), target, "supersedes")
+    from .commits import resolve_sha   # commits imports this module
     for sha in commits or ():
-        sha = sha.strip().lower()
-        if not re.fullmatch(r"[0-9a-f]{7,40}", sha):
-            raise InvalidArgument(f"not a commit sha: {sha!r}")
+        # A short SHA becomes the full one if that commit was reported already;
+        # otherwise it is completed when the commit is reported.
+        sha = await resolve_sha(conn, proj["id"] if proj else None, sha)
         await conn.execute(text("""
             INSERT INTO entry_commits (entry_id, sha, source) VALUES (:e, :s, 'manual')
             ON CONFLICT DO NOTHING
@@ -588,8 +596,10 @@ async def update_entry(conn: AsyncConnection, caller: Caller, entry_id: str, ver
 
 
 async def _bump(conn, caller: Caller, row, sets: list[str], params: dict) -> None:
+    # Any edit or status change counts as seeing a commit trigger, so it
+    # leaves the top of the briefing once someone has acted on it.
     res = await conn.execute(text(f"""
-        UPDATE entries SET {', '.join(sets)}, version = version + 1, updated_at = now()
+        UPDATE entries SET {', '.join(sets)}, triggered_at = NULL, version = version + 1, updated_at = now()
          WHERE id = :i AND version = :v
     """), params)
     if res.rowcount != 1:   # only possible without the row lock; kept as a guard

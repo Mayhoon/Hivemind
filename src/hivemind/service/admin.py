@@ -69,7 +69,7 @@ async def list_groups(conn: AsyncConnection) -> list[dict]:
 
 
 async def create_project(conn: AsyncConnection, caller: Caller, slug: str, name: str,
-                         group: str = "private", description: str = "", repo_url: str | None = None) -> dict:
+                         group: str = "private", description: str = "") -> dict:
     if not caller.is_admin:
         raise Forbidden("creating projects needs the admin scope")
     slug = _check_slug(slug)
@@ -79,9 +79,9 @@ async def create_project(conn: AsyncConnection, caller: Caller, slug: str, name:
     if (await conn.execute(text("SELECT 1 FROM projects WHERE slug = :s"), {"s": slug})).first():
         raise InvalidArgument(f"a project '{slug}' already exists")
     row = (await conn.execute(text("""
-        INSERT INTO projects (group_id, slug, name, description, repo_url)
-        VALUES (:g, :s, :n, :d, :r) RETURNING id, slug, name
-    """), {"g": g[0], "s": slug, "n": name.strip() or slug, "d": description, "r": repo_url or None})).mappings().one()
+        INSERT INTO projects (group_id, slug, name, description)
+        VALUES (:g, :s, :n, :d) RETURNING id, slug, name
+    """), {"g": g[0], "s": slug, "n": name.strip() or slug, "d": description})).mappings().one()
     return dict(row)
 
 

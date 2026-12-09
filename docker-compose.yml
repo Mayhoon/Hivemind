@@ -16,8 +16,6 @@ services:
       DATABASE_URL: postgresql+asyncpg://hivemind:${POSTGRES_PASSWORD}@db/hivemind
     ports:
       - "127.0.0.1:8000:8000"
-    volumes:
-      - mirrors:/data/mirrors
     depends_on:
       db:
         condition: service_healthy
@@ -59,5 +57,4 @@ services:
 
 volumes:
   pgdata:
-  mirrors:
   ollama:

@@ -8,6 +8,7 @@ so a revoked token ends its sessions.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
@@ -18,18 +19,19 @@ from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.requests import Request
-from starlette.responses import PlainTextResponse, RedirectResponse, Response
+from starlette.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
 from .. import db, embeddings
 from ..config import Settings
-from ..service import Caller, HivemindError, admin, entries
+from ..service import Caller, HivemindError, admin, commits, entries
 from ..service.model import KINDS, STATUSES
-from ..snippet import agent_snippet
+from ..snippet import agent_snippet, hook_setup
 
 HERE = Path(__file__).parent
+MAX_REPORT_BYTES = 8 * 1024 * 1024
 SESSION_DAYS = 7
 
 _md = MarkdownIt("commonmark", {"html": False, "linkify": False, "typographer": False}).enable("table")
@@ -207,6 +209,7 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
                     conn, caller, f["project"] or None))
                 if f["project"] not in ("", "global"):
                     ctx["snippet"] = agent_snippet(f["project"])
+                    ctx["hook_setup"] = hook_setup(settings.public_url, f["project"])
                 ctx.update(await entry_list(conn, caller, f))
                 ctx["entry"] = await entries.get_entry(conn, caller, selected, history=20) if selected else None
             except HivemindError as e:
@@ -373,6 +376,80 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
                 return PlainTextResponse(e.message, e.http_status)
         return RedirectResponse(f"/entries?project={p['slug']}", 303)
 
+    # ---- commits ---------------------------------------------------------
+
+    async def api_commits(request: Request):
+        """Where the pre-push hook reports. Bearer token, no session: the
+        hook is a machine, and the web UI's cookie never reaches it."""
+        auth = request.headers.get("authorization", "")
+        token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        if int(request.headers.get("content-length") or 0) > MAX_REPORT_BYTES:
+            return JSONResponse({"error": "invalid_argument", "message": "report too large"}, 413)
+        async with db.engine().begin() as conn:
+            row = await admin.client_by_token(conn, token) if token else None
+            if row is None:
+                return JSONResponse({"error": "forbidden", "message": "no valid bearer token"}, 401)
+            caller = await admin.caller_for_client(conn, row["id"])
+            body = await request.body()
+            if len(body) > MAX_REPORT_BYTES:
+                return JSONResponse({"error": "invalid_argument", "message": "report too large"}, 413)
+            h = request.headers
+            try:
+                if h.get("content-type", "").startswith("application/json"):
+                    data = json.loads(body or b"{}")
+                    items = data.get("commits") or []
+                    project, repo, branch = data.get("project"), data.get("repo", ""), data.get("branch")
+                else:
+                    items = commits.parse_git_log(body.decode("utf-8", "replace"))
+                    project = h.get("x-hivemind-project") or request.query_params.get("project")
+                    repo = h.get("x-hivemind-repo", "")
+                    branch = h.get("x-hivemind-branch")
+                result = await commits.report_commits(conn, caller, items, project=project or None,
+                                                      repo=repo, branch=branch)
+            except HivemindError as e:
+                return JSONResponse(e.to_dict(), e.http_status)
+            except ValueError:
+                return JSONResponse({"error": "invalid_argument", "message": "body is not valid JSON"}, 400)
+        return JSONResponse(result)
+
+    async def hook_script(request: Request):
+        # Served with LF endings whatever the checkout did to them: sh would
+        # choke on a carriage return.
+        script = (HERE.parent / "hooks" / "pre-push").read_text(encoding="utf-8").replace("\r\n", "\n")
+        return PlainTextResponse(script, headers={"Content-Disposition": 'inline; filename="pre-push"'})
+
+    async def commits_page(request: Request):
+        caller = await current(request)
+        if caller is None:
+            return to_login(request)
+        project = request.query_params.get("project", "")
+        async with db.engine().connect() as conn:
+            ctx = await page_context(conn, caller, request)
+            if not project and ctx["projects"]:
+                return RedirectResponse(f"/commits?project={ctx['projects'][0]['slug']}", 303)
+            try:
+                rows = await commits.recent_commits(
+                    conn, caller, project, limit=100,
+                    unlinked_only=request.query_params.get("unlinked") == "1") if project else []
+            except HivemindError as e:
+                return PlainTextResponse(e.message, e.http_status)
+        ctx.update(commits=rows, unlinked=request.query_params.get("unlinked") == "1", active="commits")
+        return templates.TemplateResponse(request, "commits.html", ctx)
+
+    async def entry_link_commit(request: Request):
+        caller = await current(request)
+        if caller is None:
+            return to_login(request)
+        form = await request.form()
+        async with db.engine().begin() as conn:
+            try:
+                await commits.link_commit(conn, caller, request.path_params["id"], str(form.get("sha", "")))
+                entry = await entries.get_entry(conn, caller, request.path_params["id"], history=20)
+            except HivemindError as e:
+                return PlainTextResponse(e.message, e.http_status)
+        return templates.TemplateResponse(request, "_detail.html", {"entry": entry, "caller": caller},
+                                          headers=_changed(entry["short_id"]))
+
     async def preview(request: Request):
         if await current(request) is None:
             return Response(status_code=401)
@@ -404,6 +481,10 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
             Route("/clients/{id}/revoke", client_revoke, methods=["POST"]),
             Route("/projects", project_create, methods=["POST"]),
             Route("/preview", preview, methods=["POST"]),
+            Route("/api/commits", api_commits, methods=["POST"]),
+            Route("/hooks/pre-push", hook_script),
+            Route("/commits", commits_page),
+            Route("/entries/{id}/commits", entry_link_commit, methods=["POST"]),
             Mount("/static", StaticFiles(directory=HERE / "static"), name="static"),
         ],
         middleware=[

@@ -6,15 +6,15 @@ Agents connect over HTTP with their own token; people browse and edit the
 same memory in a web UI.
 
 The design is in the spec (v0.1, 9 Dec 2026). This repository is at
-**milestone 3 of 6**.
+**milestone 4 of 6**.
 
 | Milestone | State |
 |---|---|
 | 1. Core: Compose, schema and migrations, token auth, create/get/update/status tools, keyword search | **done** |
 | 2. Briefing: `get_briefing`, due and snooze logic, path globs, briefing resource | **done** |
 | 3. Semantic search: embedding providers and worker, HNSW, RRF merge, `ask` | **done**; not yet run against the real model |
-| 4. Git: mirror fetch, commit import, linking rules, `recent_commits` | next |
-| 5. Web UI: overview, commits, settings, history diff and restore | Entries and Clients screens exist already |
+| 4. Commits: reported by a pre-push hook, the four linking rules, commit triggers, `recent_commits` | **done** (rewritten: no server-side repository) |
+| 5. Web UI: overview, settings, history diff and restore | next; Entries, Commits and Clients screens exist |
 | 6. Hardening: testcontainers suite, nightly backup, client setup docs | |
 
 ## Run it
@@ -70,9 +70,57 @@ claude mcp add --transport http hivemind https://<machine>.<tailnet>.ts.net/mcp 
 
 Cursor and other clients take the same URL and header.
 
-Then add the project's agent snippet to the repository's `CLAUDE.md` or
-`AGENTS.md`: open the project in the web UI and press **Agent snippet**. It
-tells agents to start every task with `get_briefing`.
+Then open the project in the web UI and press **Agent setup**. It has two
+things for each repository:
+
+- the **agent snippet** for `CLAUDE.md` or `AGENTS.md`, which tells agents to
+  start every task with `get_briefing`;
+- the **commit hook** setup, below.
+
+## Commits
+
+Hivemind keeps no copy of any repository and holds no repository credential.
+A project is a name: it can span several repositories, share one with other
+projects, or have none. Commits reach the server because a client reports
+them.
+
+The usual client is a `pre-push` hook, plain `sh` with git and curl (Git for
+Windows has both). Install it once per clone, from Git Bash or a Unix shell:
+
+```bash
+curl -fsSL https://<machine>.<tailnet>.ts.net/hooks/pre-push -o .git/hooks/pre-push
+chmod +x .git/hooks/pre-push
+git config hivemind.url https://<machine>.<tailnet>.ts.net
+git config hivemind.project <slug>
+git config hivemind.token hm_…        # a write token for this machine, or export HIVEMIND_TOKEN
+```
+
+On every push it sends the pushed commits with their changed files to
+`POST /api/commits`. It never blocks a push: if the server cannot be reached
+it prints one line and the push goes on. Older history can be sent once with
+`HIVEMIND_RANGE=main~100..main .git/hooks/pre-push`. If the repository sets
+`core.hooksPath` (Husky and similar), put the hook there instead.
+
+Only pushed commits count: local ones may still be amended or rebased.
+
+What happens to a reported commit, strongest rule first:
+
+1. **Explicit**: `record_change(commits=[…])` or **Link** in the web UI. Short
+   SHAs are fine; they become the full SHA once the commit is reported.
+2. **Tag**: `hm:<short id>` in the message links that entry.
+3. **Path trigger**: a commit touching a file that an open reminder or
+   requirement watches links to it and puts it at the top of the next
+   briefing, with the commit and the file. Any edit or status change clears
+   that. A commit that tags the entry does not trigger it.
+4. **Suggestion**: a change entry with paths and no commits is offered the
+   unclaimed commits from two hours around it whose files match. Nothing is
+   linked without a click.
+
+Reporting the same push twice changes nothing.
+
+What it misses: commits that never pass through a hook, such as merges in the
+GitHub web UI or commits made in CI. Path reminders still reach agents through
+their briefings.
 
 ## The briefing
 
@@ -107,6 +155,7 @@ returns to the briefing when that time passes.
 | `search` | Hybrid search with filters (project, kinds, status, tags, paths, since) |
 | `get_entry` | Full entry with links, commits and the last 5 versions; takes the 8-character short id |
 | `list_projects` | Projects this client may access, with open-item counts |
+| `recent_commits` | Reported commits with files and linked entries; `unlinked_only` finds SHAs for `record_change` |
 | `record_change` | A change you made, with paths, commits and the requirements it implements |
 | `add_requirement`, `add_reminder`, `record_decision` | One tool per kind, so each says when to use it |
 | `update_entry` | Edit your own entry; needs the version you read (`version_conflict` otherwise) |

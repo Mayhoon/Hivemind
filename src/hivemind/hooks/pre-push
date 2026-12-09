@@ -1,0 +1,59 @@
+#!/bin/sh
+# Hivemind pre-push hook: reports the commits this push sends, with their
+# changed files, so entries that watch those files come up in the next
+# briefing and commits tagged hm:<id> link to their entry.
+#
+# It never blocks a push: every failure prints one line and exits 0.
+#
+# Setup, once per clone:
+#   git config hivemind.url     https://<machine>.<tailnet>.ts.net
+#   git config hivemind.project <project slug>
+#   git config hivemind.token   hm_...        (or export HIVEMIND_TOKEN)
+#
+# Report older history by hand (same settings):
+#   HIVEMIND_RANGE=main~100..main .git/hooks/pre-push
+
+url=$(git config --get hivemind.url)
+project=$(git config --get hivemind.project)
+token=${HIVEMIND_TOKEN:-$(git config --get hivemind.token)}
+[ -n "$url" ] && [ -n "$project" ] && [ -n "$token" ] || exit 0
+
+repo=$(basename "$(git rev-parse --show-toplevel 2>/dev/null)")
+remote=${1:-origin}
+tmp=$(mktemp 2>/dev/null) || exit 0
+trap 'rm -f "$tmp"' EXIT
+
+report() {   # $1 = branch, rest = git log range arguments
+    branch=$1; shift
+    git log --no-color --max-count=1000 --format='%x1e%H%x1f%an%x1f%aI%x1f%B%x1f' --name-only "$@" >"$tmp" 2>/dev/null || return 0
+    [ -s "$tmp" ] || return 0
+    curl -fsS --connect-timeout 3 --max-time 15 -o /dev/null \
+        -H "Authorization: Bearer $token" \
+        -H "Content-Type: text/plain; charset=utf-8" \
+        -H "X-Hivemind-Project: $project" \
+        -H "X-Hivemind-Repo: $repo" \
+        -H "X-Hivemind-Branch: $branch" \
+        --data-binary "@$tmp" "${url%/}/api/commits" 2>/dev/null \
+        || echo "hivemind: could not report commits to $url (the push goes on)" >&2
+}
+
+if [ -n "$HIVEMIND_RANGE" ]; then
+    report "" "$HIVEMIND_RANGE"
+    exit 0
+fi
+
+# stdin: <local ref> <local sha> <remote ref> <remote sha>, one line per ref.
+while read -r local_ref local_sha remote_ref remote_sha; do
+    case $local_sha in *[!0]*) ;; *) continue ;; esac          # a branch deletion
+    branch=${remote_ref#refs/heads/}
+    case $remote_sha in
+        *[!0]*)
+            if git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+                report "$branch" "$remote_sha..$local_sha"
+            else                                               # force push over unknown history
+                report "$branch" "$local_sha" --not --remotes="$remote"
+            fi ;;
+        *)  report "$branch" "$local_sha" --not --remotes="$remote" ;;   # a new branch
+    esac
+done
+exit 0
