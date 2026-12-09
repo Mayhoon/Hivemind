@@ -5,6 +5,7 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql+asyncpg://hivemind:${POSTGRES_PASSWORD}@db:5432/hivemind
+      EMBED_BASE_URL: http://ollama:11434
     # Bound to localhost only. Tailscale on the host publishes it inside the tailnet:
     #   tailscale serve --bg 8000
     ports:
@@ -12,6 +13,24 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      ollama:
+        condition: service_started
+
+  ollama:
+    # Serves the embedding model for semantic search. The server pulls the model on first start.
+    image: ollama/ollama
+    restart: unless-stopped
+    volumes:
+      - ollama:/root/.ollama
+    # GPU access needs the NVIDIA Container Toolkit on the host. Without a GPU, delete
+    # this "deploy" block: the 0.6b model also runs acceptably on the CPU.
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
 
   db:
     # pgvector image already, so semantic search (milestone 3) needs no image change.
@@ -31,3 +50,4 @@ services:
 
 volumes:
   pgdata:
+  ollama:

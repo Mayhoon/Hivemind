@@ -10,9 +10,11 @@ scopes, its project allow-list and the edit rights:
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import re
 from datetime import UTC, datetime
-from typing import Any, Iterable
+from typing import TYPE_CHECKING, Any, Iterable
 from uuid import UUID
 
 import pathspec
@@ -20,8 +22,11 @@ from sqlalchemy import and_, func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import REGCONFIG, array
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from ..db import clients, entries, entry_history, entry_links, project_groups, projects
+from ..db import clients, embeddings, entries, entry_history, entry_links, project_groups, projects
 from .caller import READ, WRITE, Caller
+
+if TYPE_CHECKING:
+    from .embeddings import SemanticIndex
 from .errors import Forbidden, InvalidInput, InvalidStatus, NotFound, VersionConflict
 
 KINDS = ("change", "requirement", "reminder", "decision")
@@ -34,6 +39,8 @@ STATUSES: dict[str, tuple[str, ...]] = {
 INITIAL_STATUS = {"change": "recorded", "requirement": "open", "reminder": "open", "decision": "active"}
 OPEN_STATUSES = {"requirement": ("open", "in_progress"), "reminder": ("open", "snoozed"), "decision": ("active",)}
 PRIORITIES = ("low", "normal", "high")
+RRF_K = 60
+RRF_CANDIDATES = 50
 WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)  # letters and digits; matches how the 'simple' parser splits
 # Dropped from "any word" queries, where they would match nearly everything.
 STOPWORDS = frozenset(
@@ -43,6 +50,8 @@ STOPWORDS = frozenset(
 )
 RELATIONS = ("implements", "relates_to", "blocks", "supersedes")
 EDITABLE_FIELDS = ("title", "body", "priority", "tags", "paths", "due_at", "status")
+
+log = logging.getLogger("hivemind.search")
 
 creator = clients.alias("creator")
 changer = clients.alias("changer")
@@ -156,8 +165,9 @@ def entry_dict(row: Any) -> dict[str, Any]:
 
 
 class MemoryService:
-    def __init__(self, engine: AsyncEngine):
+    def __init__(self, engine: AsyncEngine, semantic: "SemanticIndex | None" = None):
         self.engine = engine
+        self.semantic = semantic
 
     # ---- scope resolution -------------------------------------------------------
 
@@ -530,10 +540,14 @@ class MemoryService:
         limit: int = 10,
         match: str = "all",
     ) -> dict[str, Any]:
-        """Keyword search with filters. Semantic search joins in milestone 3.
+        """Hybrid search with filters.
 
-        ``match="all"`` needs every word (as a prefix); ``match="any"`` ranks entries by
-        how many of the words they contain, which suits sentences such as task descriptions.
+        The keyword side and (when embeddings are available) the vector side run with
+        the same filters; their rankings are merged by reciprocal rank fusion. Without
+        embeddings the result is keyword-only and says ``semantic: false``.
+
+        ``match="all"`` needs every word (as a prefix) on the keyword side; ``match="any"``
+        ranks by how many words an entry contains, which suits whole sentences.
         """
         caller.require(READ)
         limit = max(1, min(int(limit), 50))
@@ -542,6 +556,16 @@ class MemoryService:
         bad = [k for k in kinds if k not in KINDS]
         if bad:
             raise InvalidInput(f"unknown kinds: {', '.join(bad)}")
+
+        # Embed the query before taking a database connection.
+        query_vector = None
+        index = self.semantic
+        if query and index is not None and index.usable:
+            try:
+                query_vector = await asyncio.wait_for(index.provider.embed_query(query), timeout=10)
+            except Exception as exc:  # provider down or slow: fall back to keywords
+                index.last_error = f"query embedding failed: {exc}"
+                log.warning("Semantic search unavailable for this query: %s", exc)
 
         conds = [_access_clause(caller)]
         async with self.engine.connect() as conn:
@@ -566,75 +590,119 @@ class MemoryService:
                 conds.append(entries.c.updated_at >= since)
 
             # Path filtering happens in Python (gitignore-style globs), so fetch extra candidates.
-            fetch = limit if not paths else max(limit * 5, 200)
-            mode = "keyword"
-            if query:
-                simple = literal("simple").cast(REGCONFIG)
-                # Exact query (supports "phrases", OR and -exclusions) ...
-                tsq = func.websearch_to_tsquery(simple, query)
-                # ... OR every word as a prefix, so "receipt" finds "receipts" and
-                # "wareneingang" finds "WareneingangService".
-                words = WORD_RE.findall(query.lower())
-                if match == "any":
-                    words = [w for w in words if w not in STOPWORDS and len(w) > 1] or words
-                joiner = " | " if match == "any" else " & "
-                if words:
-                    prefix = func.to_tsquery(simple, joiner.join(f"{w}:*" for w in words))
-                    tsq = tsq.op("||")(prefix)
-                rank = func.ts_rank_cd(entries.c.search_tsv, tsq)
-                snippet = func.ts_headline(
-                    literal("simple").cast(REGCONFIG),
-                    func.coalesce(func.nullif(entries.c.body, ""), entries.c.title),
-                    tsq,
-                    "MaxWords=30, MinWords=12, MaxFragments=2, StartSel=«, StopSel=»",
-                )
+            fetch = max(limit, RRF_CANDIDATES) if not paths else max(limit * 5, 200)
+
+            if not query:
                 stmt = (
                     _entry_select()
-                    .add_columns(rank.label("score"), snippet.label("snippet"))
-                    .where(*conds, entries.c.search_tsv.op("@@")(tsq))
-                    .order_by(rank.desc(), entries.c.updated_at.desc())
-                    .limit(fetch)
-                )
-                rows = (await conn.execute(stmt)).all()
-                if not rows:
-                    # Fallback for identifiers and partial words the full-text parser splits differently.
-                    mode = "substring"
-                    pattern = f"%{query}%"
-                    stmt = (
-                        _entry_select()
-                        .add_columns(literal(0.0).label("score"), func.left(entries.c.body, 240).label("snippet"))
-                        .where(*conds, or_(entries.c.title.ilike(pattern), entries.c.body.ilike(pattern)))
-                        .order_by(entries.c.updated_at.desc())
-                        .limit(fetch)
-                    )
-                    rows = (await conn.execute(stmt)).all()
-            else:
-                mode = "filter"
-                stmt = (
-                    _entry_select()
-                    .add_columns(literal(0.0).label("score"), func.left(entries.c.body, 240).label("snippet"))
+                    .add_columns(func.left(entries.c.body, 240).label("snippet"))
                     .where(*conds)
                     .order_by(entries.c.updated_at.desc())
                     .limit(fetch)
                 )
-                rows = (await conn.execute(stmt)).all()
+                ranked = [(r, 0.0, None, None) for r in (await conn.execute(stmt)).all()]
+                mode = "filter"
+            else:
+                keyword_rows = await self._keyword_rows(conn, conds, query, match, fetch)
+                vector_rows = []
+                if query_vector is not None:
+                    vector_rows = await self._vector_rows(conn, conds, query_vector, fetch)
+                ranked = _fuse(keyword_rows, vector_rows)
+                mode = "hybrid" if query_vector is not None else "keyword"
+                if not ranked:
+                    # Last resort for identifiers and partial words.
+                    pattern = f"%{query}%"
+                    stmt = (
+                        _entry_select()
+                        .add_columns(func.left(entries.c.body, 240).label("snippet"))
+                        .where(*conds, or_(entries.c.title.ilike(pattern), entries.c.body.ilike(pattern)))
+                        .order_by(entries.c.updated_at.desc())
+                        .limit(fetch)
+                    )
+                    ranked = [(r, 0.0, "substring", None) for r in (await conn.execute(stmt)).all()]
+                    mode = "substring"
 
         if paths:
             wanted = _clean_list(paths)
-            rows = [r for r in rows if _matches_paths(list(r.paths), wanted)]
+            ranked = [item for item in ranked if _matches_paths(list(item[0].paths), wanted)]
 
-        hits = [
-            {
-                "id": str(r.id),
-                "kind": r.kind,
-                "title": r.title,
-                "status": r.status,
-                "project": r.project_slug,
-                "group": r.group_slug,
-                "snippet": (r.snippet or "").strip(),
-                "score": round(float(r.score), 4),
-                "updated_at": _iso(r.updated_at),
+        hits = []
+        for row, score, how, similarity in ranked[:limit]:
+            hit = {
+                "id": str(row.id),
+                "kind": row.kind,
+                "title": row.title,
+                "status": row.status,
+                "project": row.project_slug,
+                "group": row.group_slug,
+                "snippet": (row.snippet or "").strip(),
+                "score": round(float(score), 4),
+                "updated_at": _iso(row.updated_at),
             }
-            for r in rows[:limit]
-        ]
-        return {"mode": mode, "semantic": False, "count": len(hits), "hits": hits}
+            if how:
+                hit["match"] = how
+            if similarity is not None:
+                hit["similarity"] = round(float(similarity), 3)
+            hits.append(hit)
+        return {"mode": mode, "semantic": query_vector is not None, "count": len(hits), "hits": hits}
+
+    async def _keyword_rows(self, conn: AsyncConnection, conds: list, query: str, match: str, fetch: int) -> list:
+        simple = literal("simple").cast(REGCONFIG)
+        # Exact query (supports "phrases", OR and -exclusions) ...
+        tsq = func.websearch_to_tsquery(simple, query)
+        # ... OR every word as a prefix, so "receipt" finds "receipts" and
+        # "wareneingang" finds "WareneingangService".
+        words = WORD_RE.findall(query.lower())
+        if match == "any":
+            words = [w for w in words if w not in STOPWORDS and len(w) > 1] or words
+        joiner = " | " if match == "any" else " & "
+        if words:
+            prefix = func.to_tsquery(simple, joiner.join(f"{w}:*" for w in words))
+            tsq = tsq.op("||")(prefix)
+        rank = func.ts_rank_cd(entries.c.search_tsv, tsq)
+        snippet = func.ts_headline(
+            simple,
+            func.coalesce(func.nullif(entries.c.body, ""), entries.c.title),
+            tsq,
+            "MaxWords=30, MinWords=12, MaxFragments=2, StartSel=«, StopSel=»",
+        )
+        stmt = (
+            _entry_select()
+            .add_columns(rank.label("rank"), snippet.label("snippet"))
+            .where(*conds, entries.c.search_tsv.op("@@")(tsq))
+            .order_by(rank.desc(), entries.c.updated_at.desc())
+            .limit(fetch)
+        )
+        return (await conn.execute(stmt)).all()
+
+    async def _vector_rows(self, conn: AsyncConnection, conds: list, vector: list[float], fetch: int) -> list:
+        index = self.semantic
+        distance = embeddings.c.embedding.cosine_distance(vector)
+        similarity = (1 - distance).label("similarity")
+        stmt = (
+            _entry_select()
+            .add_columns(similarity, func.left(entries.c.body, 240).label("snippet"))
+            .join(embeddings, embeddings.c.entry_id == entries.c.id)
+            .where(*conds, embeddings.c.model == index.provider.model, (1 - distance) >= index.min_similarity)
+            .order_by(distance)
+            .limit(fetch)
+        )
+        return (await conn.execute(stmt)).all()
+
+
+def _fuse(keyword_rows: list, vector_rows: list, k: int = RRF_K) -> list[tuple[Any, float, str, float | None]]:
+    """Reciprocal rank fusion: score(e) = sum over lists of 1 / (k + rank)."""
+    merged: dict[Any, dict[str, Any]] = {}
+    for rank, row in enumerate(keyword_rows, start=1):
+        merged[row.id] = {"row": row, "score": 1 / (k + rank), "kw": True, "sem": False, "sim": None}
+    for rank, row in enumerate(vector_rows, start=1):
+        item = merged.setdefault(row.id, {"row": row, "score": 0.0, "kw": False, "sem": False, "sim": None})
+        item["score"] += 1 / (k + rank)
+        item["sem"] = True
+        item["sim"] = row.similarity
+    out = []
+    for item in merged.values():
+        how = "both" if item["kw"] and item["sem"] else ("keyword" if item["kw"] else "semantic")
+        out.append((item["row"], item["score"], how, item["sim"]))
+    out.sort(key=lambda t: (t[1], t[0].updated_at), reverse=True)
+    return out

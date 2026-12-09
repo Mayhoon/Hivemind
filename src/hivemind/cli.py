@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import logging
 import sys
 from typing import Any, Awaitable, Callable
 
@@ -59,8 +60,9 @@ def cmd_serve(args: argparse.Namespace) -> None:
     from .app import create_app
 
     settings = get_settings()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     if not args.no_migrate:
-        upgrade(settings.database_url)
+        upgrade(settings.database_url, embed_dims=settings.embed_dims)
     if settings.bootstrap_admin_token:
         created = _run_admin(lambda a: a.ensure_bootstrap(settings.bootstrap_admin_token))
         if created:
@@ -69,7 +71,8 @@ def cmd_serve(args: argparse.Namespace) -> None:
 
 
 def cmd_migrate(args: argparse.Namespace) -> None:
-    upgrade(get_settings().database_url)
+    settings = get_settings()
+    upgrade(settings.database_url, embed_dims=settings.embed_dims)
     print("Database is up to date.")
 
 
@@ -128,6 +131,48 @@ def cmd_client_revoke(args):
     print(f"Revoked client '{args.name}'. Its token stops working within a minute.")
 
 
+def _run_engine(fn):
+    async def runner():
+        engine = make_engine(get_settings().database_url)
+        try:
+            return await fn(engine)
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(runner())
+
+
+def cmd_embeddings_status(args):
+    from .service.embeddings import pending_count, table_dims
+
+    settings = get_settings()
+
+    async def status(engine):
+        return await table_dims(engine), await pending_count(engine, settings.embed_model)
+
+    dims, pending = _run_engine(status)
+    print(f"provider:         {settings.embed_provider}")
+    print(f"model:            {settings.embed_model}")
+    print(f"EMBED_DIMS:       {settings.embed_dims}")
+    print(f"table dimensions: {dims}")
+    print(f"entries waiting:  {pending}")
+    if dims != settings.embed_dims:
+        print("\nThe table and EMBED_DIMS differ: run `hivemind embeddings rebuild`.")
+
+
+def cmd_embeddings_rebuild(args):
+    from .service.embeddings import rebuild_table
+
+    dims = args.dims or get_settings().embed_dims
+    if not args.yes:
+        answer = input(f"Delete all stored embeddings and recreate the table for {dims} dimensions? [y/N] ")
+        if answer.strip().lower() not in ("y", "yes"):
+            print("Nothing changed.")
+            return
+    _run_engine(lambda engine: rebuild_table(engine, dims))
+    print(f"Embeddings table recreated for {dims} dimensions. Restart the server; it re-embeds everything.")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="hivemind", description="Hivemind shared-memory MCP server")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -172,6 +217,13 @@ def build_parser() -> argparse.ArgumentParser:
     p = client.add_parser("revoke")
     p.add_argument("name")
     p.set_defaults(func=cmd_client_revoke)
+
+    emb = sub.add_parser("embeddings", help="semantic search index").add_subparsers(dest="action", required=True)
+    emb.add_parser("status").set_defaults(func=cmd_embeddings_status)
+    p = emb.add_parser("rebuild", help="drop all embeddings and recreate the table (e.g. for a new model)")
+    p.add_argument("--dims", type=int, help="vector size; default EMBED_DIMS")
+    p.add_argument("--yes", action="store_true", help="don't ask for confirmation")
+    p.set_defaults(func=cmd_embeddings_rebuild)
     return parser
 
 

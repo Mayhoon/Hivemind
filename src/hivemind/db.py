@@ -18,6 +18,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, TIMESTAMP, TSVECTOR, UUID
+from pgvector.sqlalchemy import Vector
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 metadata = MetaData()
@@ -114,6 +115,16 @@ entry_history = Table(
     Column("tags", ARRAY(Text), nullable=False),
     Column("paths", ARRAY(Text), nullable=False),
     Column("due_at", TS),
+)
+
+embeddings = Table(
+    "embeddings",
+    metadata,
+    Column("entry_id", UUID(as_uuid=True), ForeignKey("entries.id"), primary_key=True),
+    Column("model", Text, nullable=False),
+    Column("content_hash", Text, nullable=False),
+    Column("embedded_at", TS, nullable=False),
+    Column("embedding", Vector(), nullable=False),  # size fixed in the database, see migration 0002
 )
 
 

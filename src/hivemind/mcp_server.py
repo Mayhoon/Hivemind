@@ -5,7 +5,7 @@ from __future__ import annotations
 import functools
 import json
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Callable, Literal
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ResourceError, ToolError
@@ -17,6 +17,7 @@ from starlette.responses import JSONResponse
 from . import __version__
 from .auth import HivemindTokenVerifier
 from .service.admin import AdminService
+from .service.ask import AskService
 from .service.briefing import BriefingService
 from .service.caller import Caller
 from .service.errors import ServiceError
@@ -31,7 +32,8 @@ How to use it:
 has a default project), the files you expect to touch as `paths`, and a short `task` \
 description. Follow its rules: active decisions bind every agent.
 2. Before editing files you did not list, call `get_briefing` or `search` with those `paths`.
-3. Use `search` for anything else; `get_entry` gives the full text of an entry.
+3. To answer a question ("why do we…", "what did we decide about…"), call `ask`. Use `search` \
+to find entries by keywords and filters; `get_entry` gives the full text of one entry.
 4. When you finish a change, call `record_change` with a short title, what changed and why, \
 the files touched as `paths`, and `implements` for requirements it fulfils.
 5. Record lasting decisions with `record_decision`, new requirements with `add_requirement`, \
@@ -74,18 +76,43 @@ def service_errors(fn):
     return wrapper
 
 
-def build_mcp(memory: MemoryService, admin: AdminService, cache_seconds: int = 60) -> FastMCP:
+def build_mcp(
+    memory: MemoryService,
+    admin: AdminService,
+    cache_seconds: int = 60,
+    lifespan=None,
+    on_write: Callable[[], None] | None = None,
+    semantic=None,
+) -> FastMCP:
     briefing = BriefingService(memory)
+    asker = AskService(memory)
+    kwargs = {"lifespan": lifespan} if lifespan else {}
     mcp = FastMCP(
         name="Hivemind",
         version=__version__,
         instructions=INSTRUCTIONS,
         auth=HivemindTokenVerifier(admin, cache_seconds=cache_seconds),
+        **kwargs,
     )
+
+    def notify(fn):
+        """After a successful write, nudge the embedding worker so the entry is searchable quickly."""
+
+        @functools.wraps(fn)
+        async def wrapper(*args, **kwargs):
+            result = await fn(*args, **kwargs)
+            if on_write:
+                on_write()
+            return result
+
+        return wrapper
 
     @mcp.custom_route("/healthz", methods=["GET"])
     async def healthz(request: Request) -> JSONResponse:
-        return JSONResponse({"status": "ok", "version": __version__})
+        body = {"status": "ok", "version": __version__}
+        if semantic is not None:
+            body["semantic_search"] = semantic.status()
+        return JSONResponse(body)
 
     # ---- read -------------------------------------------------------------------
 
@@ -116,6 +143,21 @@ def build_mcp(memory: MemoryService, admin: AdminService, cache_seconds: int = 6
         except ServiceError as err:
             raise ResourceError(str(err)) from None
         return json.dumps(result, ensure_ascii=False)
+
+    @mcp.tool(annotations=READ_ONLY)
+    @service_errors
+    async def ask(
+        question: Annotated[str, Field(description="The question, in plain words.")],
+        project: Annotated[str | None, Field(description="Project slug; includes its group's global entries.")] = None,
+        kinds: Annotated[list[Kind] | None, Field(description="Only these kinds.")] = None,
+        max_entries: Annotated[int, Field(ge=1, le=10)] = 5,
+        hops: Annotated[int, Field(ge=0, le=2, description="How many link steps to follow from each hit.")] = 1,
+    ) -> dict[str, Any]:
+        """Answer a question from the shared memory in one call. Returns the best-matching entries in full,
+        the entries linked to them, and the decision currently in force wherever a decision was superseded.
+        If `found` is false, nothing relevant is recorded: say so instead of guessing."""
+        return await asker.ask(current_caller(), question, project=project, kinds=kinds, max_entries=max_entries,
+                               hops=hops)
 
     @mcp.tool(annotations=READ_ONLY)
     @service_errors
@@ -168,6 +210,7 @@ def build_mcp(memory: MemoryService, admin: AdminService, cache_seconds: int = 6
 
     @mcp.tool(annotations=WRITES)
     @service_errors
+    @notify
     async def record_change(
         title: Annotated[str, Field(description="One line: what changed.")],
         body: Annotated[str, Field(description="Markdown: what changed, why, and anything the next agent should know.")],
@@ -184,6 +227,7 @@ def build_mcp(memory: MemoryService, admin: AdminService, cache_seconds: int = 6
 
     @mcp.tool(annotations=WRITES)
     @service_errors
+    @notify
     async def add_requirement(
         title: Annotated[str, Field(description="One line: what must be true or built.")],
         body: Annotated[str, Field(description="Markdown: details, acceptance criteria, context.")],
@@ -208,6 +252,7 @@ def build_mcp(memory: MemoryService, admin: AdminService, cache_seconds: int = 6
 
     @mcp.tool(annotations=WRITES)
     @service_errors
+    @notify
     async def add_reminder(
         title: Annotated[str, Field(description="One line: what must not be forgotten.")],
         body: str = "",
@@ -236,6 +281,7 @@ def build_mcp(memory: MemoryService, admin: AdminService, cache_seconds: int = 6
 
     @mcp.tool(annotations=WRITES)
     @service_errors
+    @notify
     async def record_decision(
         title: Annotated[str, Field(description="One line: the rule or decision.")],
         body: Annotated[str, Field(description="Markdown: the decision, the reasons, the alternatives rejected.")],
@@ -266,6 +312,7 @@ def build_mcp(memory: MemoryService, admin: AdminService, cache_seconds: int = 6
 
     @mcp.tool(annotations=WRITES)
     @service_errors
+    @notify
     async def update_entry(
         id: str,
         version: Annotated[int, Field(description="The version you read; protects against overwriting newer edits.")],
@@ -299,6 +346,7 @@ def build_mcp(memory: MemoryService, admin: AdminService, cache_seconds: int = 6
 
     @mcp.tool(annotations=WRITES)
     @service_errors
+    @notify
     async def set_status(
         id: str,
         status: Status | None = None,
@@ -310,6 +358,7 @@ def build_mcp(memory: MemoryService, admin: AdminService, cache_seconds: int = 6
 
     @mcp.tool(annotations=WRITES)
     @service_errors
+    @notify
     async def link_entries(from_id: str, to_id: str, relation: Relation) -> dict[str, Any]:
         """Link two entries, e.g. a change that `implements` a requirement, or an entry that `blocks` another."""
         return await memory.link_entries(current_caller(), from_id, to_id, relation)

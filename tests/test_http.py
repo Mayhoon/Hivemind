@@ -22,6 +22,31 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+def _start(database_url, provider=None):
+    port = _free_port()
+    settings = Settings(database_url=database_url, port=port, public_url=f"http://127.0.0.1:{port}",
+                        token_cache_seconds=0, embed_interval_seconds=0.2, embed_min_similarity=0.3)
+    config = uvicorn.Config(create_app(settings, provider=provider), host="127.0.0.1", port=port, log_level="warning")
+    srv = uvicorn.Server(config)
+    thread = threading.Thread(target=srv.run, daemon=True)
+    thread.start()
+    for _ in range(100):
+        if srv.started:
+            break
+        time.sleep(0.05)
+    return srv, thread, f"http://127.0.0.1:{port}"
+
+
+@pytest.fixture
+def semantic_server(database_url):
+    from fake_embeddings import FakeProvider
+
+    srv, thread, url = _start(database_url, provider=FakeProvider())
+    yield url
+    srv.should_exit = True
+    thread.join(timeout=5)
+
+
 @pytest.fixture
 def server(database_url):
     port = _free_port()
@@ -143,3 +168,30 @@ async def test_briefing_resource_respects_access(server, world):
     async with Client(f"{server}/mcp", auth=world["tokens"]["alpha_only"]) as client:
         with pytest.raises(Exception, match="not found"):
             await client.read_resource("hivemind://projects/beta/briefing")
+
+
+async def test_semantic_ask_end_to_end(semantic_server, world):
+    import asyncio
+
+    async with httpx.AsyncClient() as http:
+        for _ in range(50):
+            status = (await http.get(f"{semantic_server}/healthz")).json()["semantic_search"]
+            if status["ready"]:
+                break
+            await asyncio.sleep(0.1)
+        assert status["ready"] and status["provider"] == "fake" and status["table_dims"] == 1024
+
+    async with Client(f"{semantic_server}/mcp", auth=world["tokens"]["agent_a"]) as client:
+        assert "ask" in {t.name for t in await client.list_tools()}
+        await client.call_tool("record_decision", {"title": "Bestand updates go through Kafka",
+                                                   "body": "Lager events on topic stock-events"})
+        result = None
+        for _ in range(50):  # the worker embeds in the background
+            result = (await client.call_tool("ask", {"question": "which broker carries inventory changes?"})
+                      ).structured_content
+            if result["found"]:
+                break
+            await asyncio.sleep(0.1)
+        assert result["found"] and result["semantic"]
+        assert result["entries"][0]["title"] == "Bestand updates go through Kafka"
+        assert result["entries"][0]["match"]["match"] == "semantic"
