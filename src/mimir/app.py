@@ -16,7 +16,7 @@ from .mcp_server import build_mcp
 from .service import admin, retention
 from .web import build_web
 
-log = logging.getLogger("hivemind")
+log = logging.getLogger("mimir")
 
 
 MAINTENANCE_EVERY = 6 * 3600

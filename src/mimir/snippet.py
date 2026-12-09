@@ -3,7 +3,7 @@ on connect, and the snippet the web UI offers for CLAUDE.md or AGENTS.md.
 They say the same thing so the two never drift apart."""
 
 INSTRUCTIONS = """\
-Hivemind is the shared memory of every agent and tool working on these
+Mímir is the shared memory of every agent and tool working on these
 projects: code changes, requirements, reminders and decisions.
 
 - The project is the repository's folder name in lower case, unless the
@@ -19,7 +19,7 @@ projects: code changes, requirements, reminders and decisions.
 - When you finish a change, `record_change` with what changed and why, the
   paths you touched, and the commit SHAs if you pushed;
   `recent_commits(unlinked_only=true)` lists pushed commits no change claims.
-  Writing `hm:<short id>` in a commit message links the commit to that entry.
+  Writing `mm:<short id>` in a commit message links the commit to that entry.
 - Record lasting choices with `record_decision`, new requirements with
   `add_requirement`, and things someone must not forget with `add_reminder`.
 - Edit an entry you wrote with `update_entry` (send the version you read).
@@ -30,11 +30,11 @@ projects: code changes, requirements, reminders and decisions.
 
 def user_snippet() -> str:
     """For the user-level ~/.claude/CLAUDE.md, which Claude Code loads in every
-    folder: Hivemind then works in a new repository with no setup there. The
+    folder: Mímir then works in a new repository with no setup there. The
     project comes from the folder name, and the agent adds it if missing."""
     return (
-        "## Hivemind\n\n"
-        "The `hivemind` MCP server is the shared memory of every agent on this machine's projects. "
+        "## Mímir\n\n"
+        "The `mimir` MCP server is the shared memory of every agent on this machine's projects. "
         "Use it in every repository, unless the repository's own CLAUDE.md says otherwise.\n\n"
         "- The project is the repository's folder name in lower case (letters, digits, `-`, `_`), unless the "
         "repository's CLAUDE.md or AGENTS.md names another. Pass it as `project` on every call. If "
@@ -45,7 +45,7 @@ def user_snippet() -> str:
         "- When you are done, call `record_change` with what changed and why, the paths, and the commit SHAs "
         "if you pushed (`recent_commits` with `unlinked_only: true` lists them). Record decisions with "
         "`record_decision`, new requirements with `add_requirement`, and follow-ups with `add_reminder`.\n"
-        "- Put `hm:<short id>` in a commit message to link the commit to that entry.\n"
+        "- Put `mm:<short id>` in a commit message to link the commit to that entry.\n"
         "- On another agent's entry, use `set_status` with a note. Never store secrets.\n"
         "- If the server is not connected, work on without it.\n"
     )
@@ -55,15 +55,15 @@ def agent_snippet(project: str) -> str:
     """For a repository's CLAUDE.md or AGENTS.md. One line per bullet: hard
     wraps look broken in any editor narrower or wider than this file."""
     return (
-        "## Hivemind\n\n"
-        f"This repository's shared memory is the `hivemind` MCP server; its project is `{project}`.\n\n"
+        "## Mímir\n\n"
+        f"This repository's shared memory is the `mimir` MCP server; its project is `{project}`.\n\n"
         f"- At the start of every task, call `get_briefing` with `project: \"{project}\"`, the task in one "
         "sentence, and the paths you expect to edit. Follow the rules it lists and act on due reminders.\n"
         "- Before editing files you did not pass, call `get_briefing` again with those paths.\n"
         "- When you are done, call `record_change` with what changed and why, the paths, and the commit SHAs "
         "if you pushed (`recent_commits` with `unlinked_only: true` lists them). Record decisions with "
         "`record_decision`, new requirements with `add_requirement`, and follow-ups with `add_reminder`.\n"
-        "- Put `hm:<short id>` in a commit message to link the commit to that entry.\n"
+        "- Put `mm:<short id>` in a commit message to link the commit to that entry.\n"
         "- On another agent's entry, use `set_status` with a note. Never store secrets.\n"
     )
 
@@ -75,8 +75,8 @@ def hook_setup(public_url: str, project: str) -> str:
     return (
         "# In the repository, from Git Bash or a Unix shell:\n"
         f"curl -fsSL {public_url}/hooks/pre-push -o .git/hooks/pre-push && chmod +x .git/hooks/pre-push\n"
-        f"git config hivemind.url {public_url}\n"
-        f"git config hivemind.project {project}\n"
-        "git config hivemind.token hm_...   # a write token for this machine (Clients & tokens)\n"
-        "# Report older history once:  HIVEMIND_RANGE=main~100..main .git/hooks/pre-push\n"
+        f"git config mimir.url {public_url}\n"
+        f"git config mimir.project {project}\n"
+        "git config mimir.token mm_...   # a write token for this machine (Clients & tokens)\n"
+        "# Report older history once:  MIMIR_RANGE=main~100..main .git/hooks/pre-push\n"
     )

@@ -1,4 +1,4 @@
-# Hivemind
+# Mímir
 
 A self-hosted MCP server that gives every AI agent one shared, searchable
 memory per project: code changes, requirements, reminders and decisions.
@@ -47,7 +47,7 @@ docker compose exec ollama ollama pull qwen3-embedding:0.6b
 ```
 
 Then remove `EMBED_PROVIDER=none` from `.env` and run
-`docker compose up -d hivemind`; the worker embeds every entry. Until the
+`docker compose up -d mimir`; the worker embeds every entry. Until the
 model answers, search stays keyword-only and says `semantic: false`; the line
 above your name in the web UI shows which, and why. If that model is not
 available, use `EMBED_MODEL=bge-m3` (also 1024 dimensions).
@@ -68,14 +68,14 @@ Create a token on **Clients & tokens** in the web UI (it is shown once), or
 from a shell:
 
 ```bash
-docker compose exec hivemind hivemind client claude-code-laptop
+docker compose exec mimir mimir client claude-code-laptop
 ```
 
 Claude Code:
 
 ```bash
-claude mcp add --transport http hivemind https://<machine>.<tailnet>.ts.net/mcp \
-  --header "Authorization: Bearer hm_…"
+claude mcp add --transport http mimir https://<machine>.<tailnet>.ts.net/mcp \
+  --header "Authorization: Bearer mm_…"
 ```
 
 Cursor and other clients take the same URL and header. **[docs/clients.md](docs/clients.md)**
@@ -88,7 +88,7 @@ the wrong project.
 
 **Every repository, no setup per repository:** put the general snippet in
 `~/.claude/CLAUDE.md`, which Claude Code loads in every folder (print it with
-`hivemind snippet`, or copy it from [docs/clients.md](docs/clients.md)). It
+`mimir snippet`, or copy it from [docs/clients.md](docs/clients.md)). It
 tells agents that the project is the repository's folder name, to add it with
 `create_project` if it is missing, and to start every task with
 `get_briefing`. A new folder in VS Code then gets its project on the first
@@ -117,9 +117,9 @@ docker compose run --rm backup now
 Restore one (this replaces the current data):
 
 ```bash
-docker compose stop hivemind
-docker compose exec -T db pg_restore -U hivemind -d hivemind --clean --if-exists --no-owner < backups/hivemind-YYYYMMDD-HHMMSS.dump
-docker compose start hivemind
+docker compose stop mimir
+docker compose exec -T db pg_restore -U hivemind -d hivemind --clean --if-exists --no-owner < backups/mimir-YYYYMMDD-HHMMSS.dump
+docker compose start mimir
 ```
 
 Embeddings are in the dump too; if the restore crosses a change of
@@ -127,7 +127,7 @@ Embeddings are in the dump too; if the restore crosses a change of
 
 ## Commits
 
-Hivemind keeps no copy of any repository and holds no repository credential.
+Mímir keeps no copy of any repository and holds no repository credential.
 A project is a name: it can span several repositories, share one with other
 projects, or have none. Commits reach the server because a client reports
 them.
@@ -138,15 +138,15 @@ Windows has both). Install it once per clone, from Git Bash or a Unix shell:
 ```bash
 curl -fsSL https://<machine>.<tailnet>.ts.net/hooks/pre-push -o .git/hooks/pre-push
 chmod +x .git/hooks/pre-push
-git config hivemind.url https://<machine>.<tailnet>.ts.net
-git config hivemind.project <slug>
-git config hivemind.token hm_…        # a write token for this machine, or export HIVEMIND_TOKEN
+git config mimir.url https://<machine>.<tailnet>.ts.net
+git config mimir.project <slug>
+git config mimir.token mm_…        # a write token for this machine, or export MIMIR_TOKEN
 ```
 
 On every push it sends the pushed commits with their changed files to
 `POST /api/commits`. It never blocks a push: if the server cannot be reached
 it prints one line and the push goes on. Older history can be sent once with
-`HIVEMIND_RANGE=main~100..main .git/hooks/pre-push`. If the repository sets
+`MIMIR_RANGE=main~100..main .git/hooks/pre-push`. If the repository sets
 `core.hooksPath` (Husky and similar), put the hook there instead.
 
 Only pushed commits count: local ones may still be amended or rebased.
@@ -155,7 +155,7 @@ What happens to a reported commit, strongest rule first:
 
 1. **Explicit**: `record_change(commits=[…])` or **Link** in the web UI. Short
    SHAs are fine; they become the full SHA once the commit is reported.
-2. **Tag**: `hm:<short id>` in the message links that entry.
+2. **Tag**: `mm:<short id>` in the message links that entry.
 3. **Path trigger**: a commit touching a file that an open reminder or
    requirement watches links to it and puts it at the top of the next
    briefing, with the commit and the file. Any edit or status change clears
@@ -185,7 +185,7 @@ Sign in at `/login` with an admin-scoped token. The six screens:
 
 htmx (2.0.11) is served from `/static`, so the UI loads nothing from third
 parties and works offline. To upgrade it, replace
-`src/hivemind/web/static/htmx.min.js` with the new release's `dist/htmx.min.js`.
+`src/mimir/web/static/htmx.min.js` with the new release's `dist/htmx.min.js`.
 
 Restoring a version makes its title, body and status current again as a new
 version, so nothing is lost; the history stores only those three fields, so
@@ -220,7 +220,7 @@ crowd out due reminders, and a part that overflows says how many more it has.
 
 Paths are matched with gitignore-style globs. Pass repo-relative paths;
 absolute ones are matched by their trailing parts. The same briefing is the
-MCP resource `hivemind://projects/{slug}/briefing`.
+MCP resource `mimir://projects/{slug}/briefing`.
 
 A reminder can only be snoozed with a `snoozed_until` in the future, and it
 returns to the briefing when that time passes.
@@ -284,12 +284,12 @@ first guess; tune it once the real model runs.
 ```bash
 uv sync
 uv run pytest            # needs Docker: starts its own pgvector container
-uv run hivemind serve    # reads .env; DATABASE_URL defaults to the db container
+uv run mimir serve    # reads .env; DATABASE_URL defaults to the db container
 ```
 
 The suite starts a throwaway `pgvector/pgvector:pg17` container and stops it
 afterwards; set `TEST_DATABASE_URL` to use a server you already run (it gets a
-fresh `hivemind_test` database). The tests run against that real Postgres: the service rules, the MCP tools over
+fresh `mimir_test` database). The tests run against that real Postgres: the service rules, the MCP tools over
 HTTP with real tokens, and the web UI's sign-in and guards. No model runs in
 them: a small fake embedder maps a few English and German words onto shared
 dimensions, and the three providers are tested against mocked HTTP. They do not run

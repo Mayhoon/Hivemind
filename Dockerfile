@@ -16,4 +16,4 @@ RUN uv sync --no-dev
 
 EXPOSE 8000
 # Migrations run on start, then the server (MCP at /mcp, web UI at /).
-CMD ["sh", "-c", "alembic upgrade head && hivemind serve --host 0.0.0.0 --port 8000"]
+CMD ["sh", "-c", "alembic upgrade head && mimir serve --host 0.0.0.0 --port 8000"]

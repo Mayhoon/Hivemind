@@ -22,8 +22,8 @@ from fastmcp.server.dependencies import get_access_token
 from pydantic import Field
 
 from . import __version__, db
-from .auth import HivemindTokenVerifier
-from .service import Caller, HivemindError, admin, ask as ask_service, briefing, commits, entries
+from .auth import MimirTokenVerifier
+from .service import Caller, MimirError, admin, ask as ask_service, briefing, commits, entries
 from .snippet import INSTRUCTIONS
 
 Project = Annotated[str | None, Field(description="Project slug: the repository's folder name in lower case.")]
@@ -49,16 +49,16 @@ async def _run(fn, *args, **kwargs):
     try:
         async with db.engine().begin() as conn:
             return await fn(conn, caller, *args, **kwargs)
-    except HivemindError as e:
+    except MimirError as e:
         raise ToolError(json.dumps(e.to_dict(), default=str))
 
 
 def build_mcp(public_url: str | None = None) -> FastMCP:
     mcp = FastMCP(
-        "hivemind",
+        "mimir",
         instructions=INSTRUCTIONS,
         version=__version__,
-        auth=HivemindTokenVerifier(base_url=public_url),
+        auth=MimirTokenVerifier(base_url=public_url),
     )
 
     # ---- read ------------------------------------------------------------
@@ -73,7 +73,7 @@ def build_mcp(public_url: str | None = None) -> FastMCP:
         """Call first, before any task: the project's rules, open requirements, due reminders, entries tied to your paths, recent changes and entries related to your task."""
         return await _run(briefing.get_briefing, project, paths=paths, task=task, since_days=since_days)
 
-    @mcp.resource("hivemind://projects/{slug}/briefing", mime_type="text/markdown")
+    @mcp.resource("mimir://projects/{slug}/briefing", mime_type="text/markdown")
     async def project_briefing(slug: str) -> str:
         """The project's briefing, for clients that load resources at startup."""
         return await _run(briefing.get_briefing, slug)

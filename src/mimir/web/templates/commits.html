@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% set active = 'commits' %}
-{% block title %}Commits · {{ project or 'Hivemind' }} · Hivemind{% endblock %}
+{% block title %}Commits · {{ project or 'Mímir' }} · Mímir{% endblock %}
 {% block appclass %}two{% endblock %}
 {% block content %}
 <section class="main">
@@ -14,7 +14,7 @@
     </div>
   </div>
   <div class="page" style="max-width:none">
-    <p class="sub">Pushed commits, as the pre-push hook reported them. Hivemind keeps no copy of any repository.</p>
+    <p class="sub">Pushed commits, as the pre-push hook reported them. Mímir keeps no copy of any repository.</p>
     {% if suggestions %}
     <div class="h">Suggested links <span style="font-weight:400">· change entries without a commit, and pushed commits from within two hours that touch their paths</span></div>
     <div class="sugg">

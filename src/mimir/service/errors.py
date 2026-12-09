@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Any
 
 
-class HivemindError(Exception):
+class MimirError(Exception):
     code = "error"
     http_status = 400
 
@@ -19,22 +19,22 @@ class HivemindError(Exception):
         return {"error": self.code, "message": self.message, **self.data}
 
 
-class NotFound(HivemindError):
+class NotFound(MimirError):
     code, http_status = "not_found", 404
 
 
-class Forbidden(HivemindError):
+class Forbidden(MimirError):
     code, http_status = "forbidden", 403
 
 
-class VersionConflict(HivemindError):
+class VersionConflict(MimirError):
     """Carries the current entry, so the caller can merge and retry."""
     code, http_status = "version_conflict", 409
 
 
-class InvalidStatus(HivemindError):
+class InvalidStatus(MimirError):
     code = "invalid_status"
 
 
-class InvalidArgument(HivemindError):
+class InvalidArgument(MimirError):
     code = "invalid_argument"

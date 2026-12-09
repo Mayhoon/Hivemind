@@ -30,7 +30,7 @@ def _free_port() -> int:
 def server(world):
     port = _free_port()
     proc = subprocess.Popen(
-        [sys.executable, "-m", "hivemind.cli", "serve", "--port", str(port)], cwd=ROOT,
+        [sys.executable, "-m", "mimir.cli", "serve", "--port", str(port)], cwd=ROOT,
         # Ollama configured but unreachable: the fallback path agents hit when the GPU box is down.
         env={**os.environ, "PUBLIC_URL": f"http://localhost:{port}", "EMBED_PROVIDER": "ollama",
              "EMBED_BASE_URL": "http://127.0.0.1:9"},
@@ -75,23 +75,23 @@ async def test_mcp_round_trip(server, world):
                          "set_status", "link_entries", "create_project"}
         assert "get_briefing" in (c.instructions or "")
 
-        brief = await c.call_tool("get_briefing", {"project": "hivemind", "paths": ["src/x.py"], "task": "anything"})
-        assert brief.content[0].text.startswith("# Briefing: hivemind")
-        res = await c.read_resource("hivemind://projects/hivemind/briefing")
-        assert res[0].text.startswith("# Briefing: hivemind")
+        brief = await c.call_tool("get_briefing", {"project": "mimir", "paths": ["src/x.py"], "task": "anything"})
+        assert brief.content[0].text.startswith("# Briefing: mimir")
+        res = await c.read_resource("mimir://projects/mimir/briefing")
+        assert res[0].text.startswith("# Briefing: mimir")
 
         made = _data(await c.call_tool("record_decision", {
             "title": "Embeddings use Qwen3-Embedding-0.6B", "body": "Multilingual, 1024 dims.",
-            "project": "hivemind", "tags": ["embeddings"]}))
+            "project": "mimir", "tags": ["embeddings"]}))
         assert made["author"] == "agent-b" and made["version"] == 1
 
-        found = _data(await c.call_tool("search", {"query": "qwen3", "project": "hivemind"}))
+        found = _data(await c.call_tool("search", {"query": "qwen3", "project": "mimir"}))
         assert found["hits"][0]["id"] == made["id"]
         assert found["semantic"] is False and found["semantic_note"]
 
-        answer = _data(await c.call_tool("ask", {"question": "which embedding model, qwen3?", "project": "hivemind"}))
+        answer = _data(await c.call_tool("ask", {"question": "which embedding model, qwen3?", "project": "mimir"}))
         assert answer["found"] and answer["entries"][0]["id"] == made["id"] and answer["semantic"] is False
-        nothing = _data(await c.call_tool("ask", {"question": "zzqx flurble", "project": "hivemind"}))
+        nothing = _data(await c.call_tool("ask", {"question": "zzqx flurble", "project": "mimir"}))
         assert nothing["found"] is False and nothing["entries"] == []
 
         # Structured errors reach the agent with their code.
@@ -112,18 +112,18 @@ async def test_web_login_and_guards(server):
         assert web.get("/entries").headers["location"] == "/login"
         assert web.post("/login", data={"token": "hm_nope"}).status_code == 401
         r = web.post("/login", data={"token": ADMIN_TOKEN})
-        assert r.status_code == 303 and "hm_session" in r.headers["set-cookie"]
+        assert r.status_code == 303 and "mm_session" in r.headers["set-cookie"]
         assert "httponly" in r.headers["set-cookie"].lower()
         # Superseded in the test above, so only the closed/all views list it.
-        assert "Embeddings use Qwen3" not in web.get("/entries?project=hivemind").text
-        page = web.get("/entries?project=hivemind&state=all")
+        assert "Embeddings use Qwen3" not in web.get("/entries?project=mimir").text
+        page = web.get("/entries?project=mimir&state=all")
         assert page.status_code == 200 and "Embeddings use Qwen3" in page.text
 
         # The result count is the search's, not the tab total (they once shared a name).
         assert "1 result for" in web.get("/entries?q=qwen3&state=all").text
 
         # Create through the form, as the UI does.
-        r = web.post("/entries", data={"kind": "reminder", "project": "hivemind", "title": "From the UI",
+        r = web.post("/entries", data={"kind": "reminder", "project": "mimir", "title": "From the UI",
                                        "body": "**bold**", "priority": "normal"},
                      headers={"HX-Request": "true", "Origin": server})
         assert r.status_code == 200 and "<strong>bold</strong>" in r.text and r.headers["hx-trigger"] == "entries-changed"
@@ -141,15 +141,20 @@ async def test_report_endpoint(server, world):
     token = world["agent-a"]["token"]
     sha = "4" * 40
     log = f"\x1e{sha}\x1fMax\x1f2026-12-09T12:00:00+01:00\x1fTouch the README\x1f\n\nREADME.md\n"
-    r = httpx.post(f"{server}/api/commits", content=log.encode(), headers={"X-Hivemind-Project": "webshop"})
+    r = httpx.post(f"{server}/api/commits", content=log.encode(), headers={"X-Mimir-Project": "webshop"})
     assert r.status_code == 401
-    h = {"Authorization": f"Bearer {token}", "X-Hivemind-Project": "webshop", "X-Hivemind-Repo": "shop"}
+    h = {"Authorization": f"Bearer {token}", "X-Mimir-Project": "webshop", "X-Mimir-Repo": "shop"}
     r = httpx.post(f"{server}/api/commits", content=log.encode(), headers=h)
     assert r.status_code == 200 and r.json()["new"] == 1
     r = httpx.post(f"{server}/api/commits", json={"project": "webshop", "commits": [
         {"sha": "5" * 40, "committed_at": "2026-12-09T13:00:00Z", "files": ["a.py"]}]},
         headers={"Authorization": f"Bearer {token}"})
     assert r.json()["new"] == 1
+    # A hook installed before the rename sends X-Hivemind-* headers.
+    old = {"Authorization": f"Bearer {token}", "X-Hivemind-Project": "webshop", "X-Hivemind-Repo": "shop"}
+    log7 = log.replace(sha, "7" * 40)
+    r = httpx.post(f"{server}/api/commits", content=log7.encode(), headers=old)
+    assert r.status_code == 200 and r.json()["project"] == "webshop" and r.json()["new"] == 1
     bad = httpx.post(f"{server}/api/commits", content=b"garbage\x1e1\x1f2", headers=h)
     assert bad.status_code == 400 and bad.json()["error"] == "invalid_argument"
 
@@ -171,8 +176,8 @@ def _sh():
 
 @pytest.mark.skipif(not shutil.which("git") or not _sh() or not shutil.which("curl"), reason="needs git, sh and curl")
 async def test_the_hook_reports_a_real_push(server, world):
-    from hivemind import db
-    from hivemind.service import commits as commits_service
+    from mimir import db
+    from mimir.service import commits as commits_service
 
     def git(*args, cwd):
         return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
@@ -181,8 +186,8 @@ async def test_the_hook_reports_a_real_push(server, world):
         remote, work = Path(tmp) / "remote.git", Path(tmp) / "work"
         git("init", "--bare", "-q", str(remote), cwd=tmp)
         git("clone", "-q", str(remote), str(work), cwd=tmp)
-        for k, v in (("user.name", "Hook Test"), ("user.email", "hook@test.invalid"), ("hivemind.url", server),
-                     ("hivemind.project", "hivemind"), ("hivemind.token", world["hm-only"]["token"]),
+        for k, v in (("user.name", "Hook Test"), ("user.email", "hook@test.invalid"), ("mimir.url", server),
+                     ("mimir.project", "mimir"), ("mimir.token", world["hm-only"]["token"]),
                      ("core.autocrlf", "false")):
             git("config", k, v, cwd=work)
         hook = work / ".git" / "hooks" / "pre-push"
@@ -206,7 +211,7 @@ async def test_the_hook_reports_a_real_push(server, world):
         third = git("rev-parse", "HEAD", cwd=work)
 
     async with db.engine().connect() as conn:
-        got = await commits_service.recent_commits(conn, world["hm-only"]["caller"], "hivemind")
+        got = await commits_service.recent_commits(conn, world["hm-only"]["caller"], "mimir")
     by_sha = {c["full_sha"]: c for c in got}
     assert set(heads + [third]) <= set(by_sha)
     first = by_sha[heads[-1]]

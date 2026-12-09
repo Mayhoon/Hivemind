@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% set active = 'clients' %}
-{% block title %}Clients & tokens · Hivemind{% endblock %}
+{% block title %}Clients & tokens · Mímir{% endblock %}
 {% block appclass %}two{% endblock %}
 {% block content %}
 <section class="main">
@@ -15,7 +15,7 @@
       <div class="copy" style="margin-top:8px"><code id="tok">{{ new_token }}</code>
         <button class="btn sm" onclick="navigator.clipboard.writeText(document.getElementById('tok').textContent);toast('Token copied')">Copy</button></div>
       <p style="margin:12px 0 4px;color:var(--text-2)">Connect Claude Code:</p>
-      <pre class="snippet">claude mcp add --transport http hivemind {{ mcp_url }} --header "Authorization: Bearer {{ new_token }}"</pre>
+      <pre class="snippet">claude mcp add --transport http mimir {{ mcp_url }} --header "Authorization: Bearer {{ new_token }}"</pre>
     </div>
     {% endif %}
     {% if error %}<div class="error">{{ error }}</div>{% endif %}

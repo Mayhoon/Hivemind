@@ -7,11 +7,11 @@ edit in its history names who wrote it. A client needs three things:
    `tailscale serve` runs (see the README), or `http://localhost:8000/mcp`
    on the home PC itself. The device must be in the tailnet.
 2. **A token**: *Clients & tokens* in the web UI (shown once), or
-   `docker compose exec hivemind hivemind client <name>`.
+   `docker compose exec mimir mimir client <name>`.
    Give agents `read` and `write`; `admin` is for the web UI only. Leave the
    default project empty: agents pass the project on every call, and a
    forgotten one is an error instead of an entry filed under the wrong one.
-3. **The header**: `Authorization: Bearer hm_…` on every request. The
+3. **The header**: `Authorization: Bearer mm_…` on every request. The
    transport is Streamable HTTP.
 
 Then the **snippet** that tells agents to use it: once in your user-level
@@ -28,8 +28,8 @@ user-level config instead.
 Once per machine, for every project you open (user scope):
 
 ```bash
-claude mcp add --transport http --scope user hivemind https://<machine>.<tailnet>.ts.net/mcp \
-  --header "Authorization: Bearer hm_…"
+claude mcp add --transport http --scope user mimir https://<machine>.<tailnet>.ts.net/mcp \
+  --header "Authorization: Bearer mm_…"
 ```
 
 Or shared with a repository's other users through `.mcp.json` in its root,
@@ -38,20 +38,20 @@ with the token taken from each person's environment:
 ```json
 {
   "mcpServers": {
-    "hivemind": {
+    "mimir": {
       "type": "http",
       "url": "https://<machine>.<tailnet>.ts.net/mcp",
-      "headers": { "Authorization": "Bearer ${HIVEMIND_TOKEN}" }
+      "headers": { "Authorization": "Bearer ${MIMIR_TOKEN}" }
     }
   }
 }
 ```
 
-Claude Code expands `${VAR}` in `url` and `headers`; set `HIVEMIND_TOKEN` in
-your shell profile (PowerShell: `[Environment]::SetEnvironmentVariable("HIVEMIND_TOKEN", "hm_…", "User")`,
+Claude Code expands `${VAR}` in `url` and `headers`; set `MIMIR_TOKEN` in
+your shell profile (PowerShell: `[Environment]::SetEnvironmentVariable("MIMIR_TOKEN", "mm_…", "User")`,
 then open a new terminal). It asks once before using a project's `.mcp.json`.
 
-Check: `claude mcp list` shows `hivemind` as connected, and in a session
+Check: `claude mcp list` shows `mimir` as connected, and in a session
 `/mcp` lists its 14 tools.
 
 **With GLM or other models**: Claude Code pointed at another model provider
@@ -67,16 +67,16 @@ In `~/.cursor/mcp.json` (all projects; on Windows
 ```json
 {
   "mcpServers": {
-    "hivemind": {
+    "mimir": {
       "url": "https://<machine>.<tailnet>.ts.net/mcp",
-      "headers": { "Authorization": "Bearer hm_…" }
+      "headers": { "Authorization": "Bearer mm_…" }
     }
   }
 }
 ```
 
 Keep the token in the user-level file: the repository file gets committed.
-Check under *Settings › MCP*: `hivemind` shows a green dot and its tools.
+Check under *Settings › MCP*: `mimir` shows a green dot and its tools.
 
 Not verified against Cursor's current documentation (its docs moved while
 this was written); if Cursor no longer takes `headers` here, its MCP
@@ -91,8 +91,8 @@ Python, with FastMCP:
 from fastmcp import Client
 from fastmcp.client.auth import BearerAuth
 
-async with Client("https://<machine>.<tailnet>.ts.net/mcp", auth=BearerAuth("hm_…")) as c:
-    print(await c.call_tool("get_briefing", {"project": "hivemind"}))
+async with Client("https://<machine>.<tailnet>.ts.net/mcp", auth=BearerAuth("mm_…")) as c:
+    print(await c.call_tool("get_briefing", {"project": "mimir"}))
 ```
 
 claude.ai (web and app) cannot connect: it reaches connectors from
@@ -104,18 +104,18 @@ Anthropic's cloud, and the server is only inside the tailnet (spec, Security).
 (`C:\Users\<you>\.claude\CLAUDE.md` on Windows). Claude Code loads it in
 every folder, so a new project needs no setup: on its first task the agent
 takes the folder name as the project, adds it with `create_project`, and
-starts recording. `hivemind snippet` prints the current text.
+starts recording. `mimir snippet` prints the current text.
 
 ```markdown
-## Hivemind
+## Mímir
 
-The `hivemind` MCP server is the shared memory of every agent on this machine's projects. Use it in every repository, unless the repository's own CLAUDE.md says otherwise.
+The `mimir` MCP server is the shared memory of every agent on this machine's projects. Use it in every repository, unless the repository's own CLAUDE.md says otherwise.
 
 - The project is the repository's folder name in lower case (letters, digits, `-`, `_`), unless the repository's CLAUDE.md or AGENTS.md names another. Pass it as `project` on every call. If `list_projects` does not have it, call `create_project` first.
 - At the start of every task, call `get_briefing` with the project, the task in one sentence, and the paths you expect to edit. Follow the rules it lists and act on due reminders.
 - Before editing files you did not pass, call `get_briefing` again with those paths.
 - When you are done, call `record_change` with what changed and why, the paths, and the commit SHAs if you pushed (`recent_commits` with `unlinked_only: true` lists them). Record decisions with `record_decision`, new requirements with `add_requirement`, and follow-ups with `add_reminder`.
-- Put `hm:<short id>` in a commit message to link the commit to that entry.
+- Put `mm:<short id>` in a commit message to link the commit to that entry.
 - On another agent's entry, use `set_status` with a note. Never store secrets.
 - If the server is not connected, work on without it.
 ```
@@ -132,13 +132,13 @@ A repository's own `CLAUDE.md` can still name a different project; that wins.
 
   ```bash
   curl -fsSL https://<machine>.<tailnet>.ts.net/hooks/pre-push -o .git/hooks/pre-push && chmod +x .git/hooks/pre-push
-  git config hivemind.url https://<machine>.<tailnet>.ts.net
-  git config hivemind.project <slug>
-  git config hivemind.token hm_…
+  git config mimir.url https://<machine>.<tailnet>.ts.net
+  git config mimir.project <slug>
+  git config mimir.token mm_…
   ```
 
   The token sits in that clone's `.git/config`, which is never pushed. Or
-  leave it out and set `HIVEMIND_TOKEN` in the environment.
+  leave it out and set `MIMIR_TOKEN` in the environment.
 
 ## When it does not work
 
@@ -149,4 +149,4 @@ A repository's own `CLAUDE.md` can still name a different project; that wins.
 | Cannot connect at all | The device is not in the tailnet, or `tailscale serve` is not running (`tailscale serve status`). |
 | `forbidden` on a tool | The token lacks the `write` scope, or its project allow-list excludes that project. |
 | Search results say `semantic: false` | The embedding model is not reachable; search still works on words. The web UI's rail says why. |
-| Commits never show up | The hook is not installed in that clone (`.git/hooks/pre-push`), or a setting is missing: the push then prints one `hivemind:` line naming it. To test without pushing: `HIVEMIND_RANGE=HEAD~1..HEAD .git/hooks/pre-push`, then look at *Commits*. |
+| Commits never show up | The hook is not installed in that clone (`.git/hooks/pre-push`), or a setting is missing: the push then prints one `mimir:` line naming it. To test without pushing: `MIMIR_RANGE=HEAD~1..HEAD .git/hooks/pre-push`, then look at *Commits*. |

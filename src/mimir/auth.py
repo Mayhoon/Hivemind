@@ -12,7 +12,7 @@ from .service import admin
 CACHE_SECONDS = 60
 
 
-class HivemindTokenVerifier(TokenVerifier):
+class MimirTokenVerifier(TokenVerifier):
     """Looks the token's hash up in clients and rejects revoked ones.
 
     Results, good and bad, are cached for 60 seconds, so a revoked token

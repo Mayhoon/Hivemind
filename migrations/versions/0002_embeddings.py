@@ -10,7 +10,7 @@ import os
 
 from alembic import op
 
-from hivemind.embeddings.schema import DEFAULT_DIMS, DROP_SQL, create_sql
+from mimir.embeddings.schema import DEFAULT_DIMS, DROP_SQL, create_sql
 
 revision = "0002"
 down_revision = "0001"

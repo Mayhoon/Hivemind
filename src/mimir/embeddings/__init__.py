@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from .providers import MAX_CHARS, EmbedConfig, Provider, ProviderError, build_provider, config_from_env
 from .schema import CONTENT_SQL, DIMS_SQL, DROP_SQL, HASH_SQL, create_sql
 
-log = logging.getLogger("hivemind.embeddings")
+log = logging.getLogger("mimir.embeddings")
 
 QUERY_TIMEOUT = 5.0
 BATCH = 16

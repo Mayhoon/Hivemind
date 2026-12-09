@@ -10,7 +10,8 @@ Linking rules, strongest first, as in the spec:
 1. Explicit: record_change(commits=[...]) or a link made in the web UI
    (source manual). Short SHAs are accepted and are completed to the full SHA
    once that commit is reported.
-2. Commit message tag: `hm:<short id>` links that entry (source auto).
+2. Commit message tag: `mm:<short id>` links that entry (source auto). The
+   older `hm:` (from when this was Hivemind) works too: it is in pushed history.
 3. Path trigger: a new commit touching a file an open reminder or requirement
    watches links the commit and sets the entry's triggered_at, so the next
    briefing shows it first. A commit that names the entry with a tag does
@@ -43,7 +44,7 @@ SUGGEST_WINDOW = timedelta(hours=2)
 
 _FULL_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 _SHORT_SHA = re.compile(r"[0-9a-f]{7,64}")
-_TAG = re.compile(r"(?<![\w-])hm:([0-9a-fA-F]{6,32})\b")
+_TAG = re.compile(r"(?<![\w-])(?:mm|hm):([0-9a-fA-F]{6,32})\b")
 
 # What the hook sends: `git log --format=GIT_FORMAT --name-only <range>`.
 # \x1e starts a commit, \x1f separates its fields; neither appears in text a
@@ -130,7 +131,7 @@ async def report_commits(
             try:
                 row = await _load(conn, caller, key)
             except (NotFound, InvalidArgument):
-                unresolved.append({"sha": c["sha"][:10], "tag": f"hm:{key}"})
+                unresolved.append({"sha": c["sha"][:10], "tag": f"mm:{key}"})
                 continue
             tagged.add(row["id"])
             await _link(conn, row["id"], c["sha"], "auto")
@@ -176,7 +177,7 @@ async def _triggers(conn, caller: Caller, proj, commit: dict, *, skip: set) -> l
         (e.kind = 'reminder'    AND e.status IN ('open', 'snoozed')))"""]
     # Only entries older than the commit: reporting old history (a backfill,
     # a long-lived branch) must not trigger reminders written after it. The
-    # first backfill of Hivemind's own history did exactly that.
+    # first backfill of Mímir's own history did exactly that.
     where.append("e.created_at < :at")
     params["at"] = commit["committed_at"]
     rows = (await conn.execute(text(f"""

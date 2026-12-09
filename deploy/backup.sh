@@ -1,6 +1,6 @@
 #!/bin/sh
-# Nightly pg_dump of the Hivemind database, run by the `backup` service in
-# docker-compose.yml. Writes /backups/hivemind-YYYYMMDD-HHMMSS.dump
+# Nightly pg_dump of the Mímir database, run by the `backup` service in
+# docker-compose.yml. Writes /backups/mimir-YYYYMMDD-HHMMSS.dump
 # (custom format, for pg_restore) and keeps BACKUP_KEEP_DAYS days of them.
 #
 # One dump per calendar day, at or after BACKUP_HOUR (container time, TZ).
@@ -22,11 +22,13 @@ export PGPASSWORD="$POSTGRES_PASSWORD"
 
 dump() {
   stamp=$(date +%Y%m%d-%H%M%S)
-  part="$DIR/.hivemind-$stamp.dump.part"
+  part="$DIR/.mimir-$stamp.dump.part"
   if pg_dump -h db -U hivemind -d hivemind -Fc -f "$part" && pg_restore --list "$part" >/dev/null; then
-    mv "$part" "$DIR/hivemind-$stamp.dump"
-    echo "backup: wrote hivemind-$stamp.dump ($(du -h "$DIR/hivemind-$stamp.dump" | cut -f1))"
-    find "$DIR" -maxdepth 1 -name 'hivemind-*.dump' -mtime +"$KEEP" -print -delete | sed 's/^/backup: removed /'
+    mv "$part" "$DIR/mimir-$stamp.dump"
+    echo "backup: wrote mimir-$stamp.dump ($(du -h "$DIR/mimir-$stamp.dump" | cut -f1))"
+    # hivemind-*.dump: dumps from before the rename age out the same way.
+    find "$DIR" -maxdepth 1 \( -name 'mimir-*.dump' -o -name 'hivemind-*.dump' \) -mtime +"$KEEP" -print -delete \
+      | sed 's/^/backup: removed /'
   else
     rm -f "$part"
     echo "backup: FAILED, keeping the previous dumps; retrying in $CHECK_EVERY s" >&2
@@ -35,7 +37,7 @@ dump() {
 }
 
 mkdir -p "$DIR"
-rm -f "$DIR"/.hivemind-*.dump.part        # left by a stop mid-dump
+rm -f "$DIR"/.mimir-*.dump.part        # left by a stop mid-dump
 
 if [ "${1:-}" = "now" ]; then             # docker compose run --rm backup now
   dump
@@ -46,7 +48,7 @@ echo "backup: one dump a day from $HOUR:00 ($(date +%Z)), keeping $KEEP days, in
 while :; do
   today=$(date +%Y%m%d)
   hour=$(date +%H | sed 's/^0//')
-  if [ "${hour:-0}" -ge "$HOUR" ] && ! ls "$DIR"/hivemind-"$today"-*.dump >/dev/null 2>&1; then
+  if [ "${hour:-0}" -ge "$HOUR" ] && ! ls "$DIR"/mimir-"$today"-*.dump >/dev/null 2>&1; then
     dump || true
   fi
   sleep "$CHECK_EVERY"

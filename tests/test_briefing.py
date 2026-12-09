@@ -7,8 +7,8 @@ import pytest_asyncio
 from sqlalchemy import text
 
 from conftest import ROOT_CALLER
-from hivemind.service import InvalidArgument, admin, briefing, entries
-from hivemind.service.briefing import path_candidates
+from mimir.service import InvalidArgument, admin, briefing, entries
+from mimir.service.briefing import path_candidates
 
 
 def day(n: int) -> str:

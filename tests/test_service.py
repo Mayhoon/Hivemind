@@ -2,7 +2,7 @@
 
 import pytest
 
-from hivemind.service import Forbidden, InvalidArgument, InvalidStatus, NotFound, VersionConflict, entries
+from mimir.service import Forbidden, InvalidArgument, InvalidStatus, NotFound, VersionConflict, entries
 
 
 async def test_kinds_statuses_and_default_project(conn, world):
@@ -50,17 +50,17 @@ async def test_edit_rights_and_versions(conn, world):
 
 async def test_supersedes_and_links(conn, world):
     a = world["agent-a"]["caller"]
-    old = await entries.create_entry(conn, a, "decision", title="Any agent may edit any entry", project="hivemind")
+    old = await entries.create_entry(conn, a, "decision", title="Any agent may edit any entry", project="mimir")
     new = await entries.create_entry(conn, a, "decision", title="Agents edit only their own entries",
-                                     project="hivemind", supersedes=[old["short_id"]])
+                                     project="mimir", supersedes=[old["short_id"]])
     assert (await entries.get_entry(conn, a, old["id"]))["status"] == "superseded"
     assert new["links"][0]["relation"] == "supersedes" and new["links"][0]["id"] == old["id"]
     back = await entries.get_entry(conn, a, old["id"])
     assert back["links"][0]["direction"] == "in"
 
-    req = await entries.create_entry(conn, a, "requirement", title="Ownership check", project="hivemind")
+    req = await entries.create_entry(conn, a, "requirement", title="Ownership check", project="mimir")
     ch = await entries.create_entry(conn, a, "change", title="Enforce ownership in update_entry",
-                                    project="hivemind", implements=[req["id"]], commits=["3f2a1bd"])
+                                    project="mimir", implements=[req["id"]], commits=["3f2a1bd"])
     assert ch["links"][0]["relation"] == "implements"
     assert ch["commits"][0]["sha"] == "3f2a1bd" and ch["commits"][0]["source"] == "manual"
     with pytest.raises(InvalidArgument):
@@ -99,7 +99,7 @@ async def test_project_allow_list(conn, world):
     with pytest.raises(NotFound):
         await entries.create_entry(conn, limited, "change", title="x", project="webshop")
     assert "webshop" not in [p["slug"] for p in await entries.list_projects(conn, limited)]
-    assert all(h["project"] in ("hivemind", None) for h in (await entries.search(conn, limited, ""))["hits"])
+    assert all(h["project"] in ("mimir", None) for h in (await entries.search(conn, limited, ""))["hits"])
 
 
 async def test_short_ids(conn, world):

@@ -7,7 +7,7 @@ import pytest_asyncio
 from sqlalchemy import text
 
 from conftest import ROOT_CALLER
-from hivemind.service import Forbidden, InvalidArgument, admin, briefing, commits, entries
+from mimir.service import Forbidden, InvalidArgument, admin, briefing, commits, entries
 
 
 def iso(minutes_ago: int) -> str:
@@ -42,11 +42,27 @@ async def pushes(engine, world):
         tag = ids["req"].replace("-", "")[:8]
         ids["report"] = await commits.report_commits(conn, a, [
             {"sha": SHA1, "author": "Max", "committed_at": iso(40), "files": ["src/stock/Consumer.java"],
-             "message": f"Add the stock consumer\n\nhm:{tag}"},
+             "message": f"Add the stock consumer\n\nmm:{tag}"},
             {"sha": SHA2, "author": "Max", "committed_at": iso(30),
              "files": ["src/stock/Writer.java", "db/0007_stock.sql"], "message": "Write stock in batches"},
         ], project="pushes", repo="shop", branch="refs/heads/main")
     return ids
+
+
+async def test_names_from_before_the_rename_still_work(conn, world):
+    """Pushed history carries hm:<id> tags, and tokens issued as Hivemind start
+    with hm_; both keep working after the rename to Mímir."""
+    a = world["agent-a"]["caller"]
+    await admin.create_project(conn, ROOT_CALLER, "renamed", "Renamed")
+    e = await entries.create_entry(conn, a, "requirement", title="Tagged the old way", project="renamed")
+    r = await commits.report_commits(conn, a, [
+        {"sha": "6" * 40, "author": "Max", "committed_at": iso(5), "files": [],
+         "message": f"Old tag\n\nhm:{e['short_id']}"}], project="renamed")
+    assert [l["entry"] for l in r["linked"]] == [e["short_id"]]
+
+    row, token = await admin.create_client(conn, ROOT_CALLER, "old-token", token="hm_" + "x" * 30)
+    assert (await admin.client_by_token(conn, token))["id"] == row["id"]
+    assert (await admin.create_client(conn, ROOT_CALLER, "new-token"))[1].startswith("mm_")
 
 
 async def test_report_applies_the_rules(conn, world, pushes):

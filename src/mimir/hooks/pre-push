@@ -1,29 +1,33 @@
 #!/bin/sh
-# Hivemind pre-push hook: reports the commits this push sends, with their
+# Mímir pre-push hook: reports the commits this push sends, with their
 # changed files, so entries that watch those files come up in the next
-# briefing and commits tagged hm:<id> link to their entry.
+# briefing and commits tagged mm:<id> link to their entry.
 #
 # It never blocks a push: every failure prints one line and exits 0.
 #
 # Setup, once per clone:
-#   git config hivemind.url     https://<machine>.<tailnet>.ts.net
-#   git config hivemind.project <project slug>
-#   git config hivemind.token   hm_...        (or export HIVEMIND_TOKEN)
+#   git config mimir.url     https://<machine>.<tailnet>.ts.net
+#   git config mimir.project <project slug>
+#   git config mimir.token   mm_...        (or export MIMIR_TOKEN)
+#
+# Clones set up while this was Hivemind keep working: the hivemind.* keys and
+# HIVEMIND_TOKEN / HIVEMIND_RANGE are read when the mimir ones are unset.
 #
 # Report older history by hand (same settings):
-#   HIVEMIND_RANGE=main~100..main .git/hooks/pre-push
+#   MIMIR_RANGE=main~100..main .git/hooks/pre-push
 
-url=$(git config --get hivemind.url)
-project=$(git config --get hivemind.project)
-token=${HIVEMIND_TOKEN:-$(git config --get hivemind.token)}
+url=$(git config --get mimir.url || git config --get hivemind.url)
+project=$(git config --get mimir.project || git config --get hivemind.project)
+token=${MIMIR_TOKEN:-${HIVEMIND_TOKEN:-$(git config --get mimir.token || git config --get hivemind.token)}}
+MIMIR_RANGE=${MIMIR_RANGE:-${HIVEMIND_RANGE:-}}
 # Installed but not set up: say which setting is missing. Exiting silently
 # here made a clone that never reported look exactly like one that did.
 missing=""
-[ -n "$url" ] || missing="$missing hivemind.url"
-[ -n "$project" ] || missing="$missing hivemind.project"
-[ -n "$token" ] || missing="$missing hivemind.token"
+[ -n "$url" ] || missing="$missing mimir.url"
+[ -n "$project" ] || missing="$missing mimir.project"
+[ -n "$token" ] || missing="$missing mimir.token"
 if [ -n "$missing" ]; then
-    echo "hivemind: commits not reported; set with git config:$missing (the push goes on)" >&2
+    echo "mimir: commits not reported; set with git config:$missing (the push goes on)" >&2
     exit 0
 fi
 
@@ -39,15 +43,15 @@ report() {   # $1 = branch, rest = git log range arguments
     curl -fsS --connect-timeout 3 --max-time 15 -o /dev/null \
         -H "Authorization: Bearer $token" \
         -H "Content-Type: text/plain; charset=utf-8" \
-        -H "X-Hivemind-Project: $project" \
-        -H "X-Hivemind-Repo: $repo" \
-        -H "X-Hivemind-Branch: $branch" \
+        -H "X-Mimir-Project: $project" \
+        -H "X-Mimir-Repo: $repo" \
+        -H "X-Mimir-Branch: $branch" \
         --data-binary "@$tmp" "${url%/}/api/commits" 2>/dev/null \
-        || echo "hivemind: could not report commits to $url (the push goes on)" >&2
+        || echo "mimir: could not report commits to $url (the push goes on)" >&2
 }
 
-if [ -n "$HIVEMIND_RANGE" ]; then
-    report "" "$HIVEMIND_RANGE"
+if [ -n "$MIMIR_RANGE" ]; then
+    report "" "$MIMIR_RANGE"
     exit 0
 fi
 

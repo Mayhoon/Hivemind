@@ -1,4 +1,4 @@
-# Hivemind on the home PC. Tailscale runs on the host and publishes
+# Mímir on the home PC. Tailscale runs on the host and publishes
 # 127.0.0.1:8000 inside the tailnet with `tailscale serve`; nothing here
 # listens on a public interface.
 #
@@ -7,10 +7,10 @@
 # search is keyword-only. To add it:
 #   docker compose --profile semantic up -d
 #   docker compose exec ollama ollama pull qwen3-embedding:0.6b
-# then remove EMBED_PROVIDER=none from .env and restart hivemind.
+# then remove EMBED_PROVIDER=none from .env and restart mimir.
 
 services:
-  hivemind:
+  mimir:
     build: .
     restart: unless-stopped
     env_file: .env
@@ -78,5 +78,10 @@ services:
         condition: service_healthy
 
 volumes:
+  # Pinned to the names from when this was Hivemind: Compose derives volume
+  # names from the folder, and after the rename an unpinned pgdata would be a
+  # new, empty database.
   pgdata:
+    name: hivemind_pgdata
   ollama:
+    name: hivemind_ollama

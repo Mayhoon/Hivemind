@@ -2,10 +2,10 @@
 HTTP types, so the MCP tools, the web UI and the tests share one set of rules."""
 
 from . import admin, ask, briefing, commits, entries, retention
-from .errors import Forbidden, HivemindError, InvalidArgument, InvalidStatus, NotFound, VersionConflict
+from .errors import Forbidden, MimirError, InvalidArgument, InvalidStatus, NotFound, VersionConflict
 from .model import Caller
 
 __all__ = [
-    "admin", "ask", "briefing", "commits", "retention", "entries", "Caller", "HivemindError", "NotFound", "Forbidden",
+    "admin", "ask", "briefing", "commits", "retention", "entries", "Caller", "MimirError", "NotFound", "Forbidden",
     "VersionConflict", "InvalidStatus", "InvalidArgument",
 ]

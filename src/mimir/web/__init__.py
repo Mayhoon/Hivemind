@@ -28,7 +28,7 @@ from sqlalchemy import text
 
 from .. import db, embeddings
 from ..config import Settings
-from ..service import Caller, HivemindError, admin, commits, entries, retention
+from ..service import Caller, MimirError, admin, commits, entries, retention
 from ..service.model import KINDS, STATUSES
 from ..snippet import agent_snippet, hook_setup
 
@@ -247,7 +247,7 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
                     ctx["hook_setup"] = hook_setup(settings.public_url, f["project"])
                 ctx.update(await entry_list(conn, caller, f))
                 ctx["entry"] = await entries.get_entry(conn, caller, selected, history=20) if selected else None
-            except HivemindError as e:
+            except MimirError as e:
                 return PlainTextResponse(e.message, e.http_status)
         return templates.TemplateResponse(request, "entries.html", ctx)
 
@@ -260,7 +260,7 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
         async with db.engine().connect() as conn:
             try:
                 entry = await entries.get_entry(conn, caller, request.path_params["id"], history=20)
-            except HivemindError as e:
+            except MimirError as e:
                 return PlainTextResponse(e.message, e.http_status)
         return templates.TemplateResponse(request, "_detail.html", {"entry": entry, "caller": caller})
 
@@ -317,7 +317,7 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
                     project = str(form.get("project", "")) or None
                     entry = await entries.create_entry(
                         conn, caller, kind, project=project, use_default_project=False, **fields)
-            except HivemindError as e:
+            except MimirError as e:
                 await conn.rollback()
                 async with db.engine().connect() as c2:
                     projects = await entries.list_projects(c2, caller)
@@ -345,7 +345,7 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
                 entry = await entries.set_status(conn, caller, request.path_params["id"],
                                                  str(form.get("status", "")), note=str(form.get("note", "")) or None,
                                                  snoozed_until=str(form.get("snoozed_until", "")) or None)
-        except HivemindError as e:
+        except MimirError as e:
             # Re-render with the message: htmx drops 4xx responses silently,
             # so an error status here would look like a button that does nothing.
             async with db.engine().connect() as conn:
@@ -364,7 +364,7 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
         async with db.engine().begin() as conn:
             try:
                 await entries.delete_entry(conn, caller, sid)
-            except HivemindError as e:
+            except MimirError as e:
                 return PlainTextResponse(e.message, e.http_status)
         return templates.TemplateResponse(request, "_deleted.html", {"sid": sid, "days": retention.TRASH_DAYS},
                                           headers={"HX-Trigger": "entries-changed", "HX-Push-Url": "/entries"})
@@ -383,7 +383,7 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
         async with db.engine().connect() as conn:
             try:
                 entry = await entries.get_entry(conn, caller, request.path_params["id"], history=1000)
-            except HivemindError as e:
+            except MimirError as e:
                 return PlainTextResponse(e.message, e.http_status)
         by_v = {h["version"]: h for h in entry["history"]}
         cur, prev = by_v.get(version), by_v.get(version - 1)
@@ -408,7 +408,7 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
         async with db.engine().begin() as conn:
             try:
                 await entries.restore_version(conn, caller, request.path_params["id"], int(form.get("version", 0)))
-            except (HivemindError, ValueError) as e:
+            except (MimirError, ValueError) as e:
                 return PlainTextResponse(getattr(e, "message", str(e)), getattr(e, "http_status", 400))
         return await _detail(request, caller, request.path_params["id"])
 
@@ -422,7 +422,7 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
             async with db.engine().begin() as conn:
                 await entries.link_entries(conn, caller, sid, str(form.get("target", "")).strip(),
                                            str(form.get("relation", "relates_to")))
-        except HivemindError as e:
+        except MimirError as e:
             # Shown in the pane: htmx drops 4xx responses silently.
             return await _detail(request, caller, sid, changed=False, link_error=e.message)
         return await _detail(request, caller, sid)
@@ -434,7 +434,7 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
         async with db.engine().begin() as conn:
             try:
                 await retention.restore_archived(conn, caller, request.path_params["id"])
-            except HivemindError as e:
+            except MimirError as e:
                 return PlainTextResponse(e.message, e.http_status)
         return await _detail(request, caller, request.path_params["id"])
 
@@ -445,7 +445,7 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
         async with db.engine().begin() as conn:
             try:
                 sid = await retention.restore_deleted(conn, caller, request.path_params["id"])
-            except HivemindError as e:
+            except MimirError as e:
                 return PlainTextResponse(e.message, e.http_status)
         if is_htmx(request) and request.headers.get("hx-target") == "detail":
             return await _detail(request, caller, sid)
@@ -467,7 +467,7 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
                         conn, caller, str(form.get("name", "")),
                         scopes=form.getlist("scopes") or ["read", "write"],
                         default_project=str(form.get("default_project", "")) or None)
-                except HivemindError as e:
+                except MimirError as e:
                     error = e.message
             ctx = await page_context(conn, caller, request)
             ctx.update(clients=await admin.list_clients(conn, caller), new_token=new_token, error=error,
@@ -481,7 +481,7 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
         async with db.engine().begin() as conn:
             try:
                 await admin.revoke_client(conn, caller, request.path_params["id"])
-            except HivemindError as e:
+            except MimirError as e:
                 return PlainTextResponse(e.message, e.http_status)
         return RedirectResponse("/clients", 303)
 
@@ -494,7 +494,7 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
             try:
                 p = await admin.create_project(conn, caller, str(form.get("slug", "")), str(form.get("name", "")),
                                                description=str(form.get("description", "")))
-            except HivemindError as e:
+            except MimirError as e:
                 return PlainTextResponse(e.message, e.http_status)
         return RedirectResponse(f"/entries?project={p['slug']}", 303)
 
@@ -511,7 +511,7 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
                     await admin.update_project(conn, caller, slug, name=str(form.get("name", "")),
                                                description=str(form.get("description", "")))
                     notice = "Saved."
-                except HivemindError as e:
+                except MimirError as e:
                     error = e.message
             ctx = await page_context(conn, caller, request)
             proj = next((p for p in ctx["projects"] if p["slug"] == slug), None)
@@ -543,7 +543,7 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
             try:
                 board = await entries.board(conn, caller, project=project if project not in ("", "global") else None,
                                             global_only=project == "global", per_section=8)
-            except HivemindError as e:
+            except MimirError as e:
                 return PlainTextResponse(e.message, e.http_status)
             # A project's trash is on its settings page. Global entries have no
             # project, so theirs is here; the all-projects view shows every one.
@@ -573,7 +573,7 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
                     conn, caller, str(form.get("kind", "")), project=project, use_default_project=False,
                     title=str(form.get("title", "")), body=str(form.get("body", "")),
                     priority=str(form.get("priority", "normal")), due_at=str(form.get("due_at", "")) or None)
-            except HivemindError as err:
+            except MimirError as err:
                 back = urlencode({"project": form.get("back_project", ""), "error": err.message})
                 return RedirectResponse(f"/overview?{back}", 303)
         return RedirectResponse(f"/entries/{e['short_id']}?project={project or 'global'}", 303)
@@ -591,7 +591,7 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
                     await commits.link_commit(conn, caller, entry_id, sha)
                 else:
                     await commits.dismiss_suggestion(conn, caller, entry_id, sha)
-            except HivemindError as e:
+            except MimirError as e:
                 return PlainTextResponse(e.message, e.http_status)
         return RedirectResponse(f"/commits?{urlencode({'project': form.get('project', '')})}", 303)
 
@@ -603,7 +603,7 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
         async with db.engine().begin() as conn:
             try:
                 await commits.dismiss_suggestion(conn, caller, request.path_params["id"], str(form.get("sha", "")))
-            except HivemindError as e:
+            except MimirError as e:
                 return PlainTextResponse(e.message, e.http_status)
         return await _detail(request, caller, request.path_params["id"], changed=False)
 
@@ -632,12 +632,14 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
                     project, repo, branch = data.get("project"), data.get("repo", ""), data.get("branch")
                 else:
                     items = commits.parse_git_log(body.decode("utf-8", "replace"))
-                    project = h.get("x-hivemind-project") or request.query_params.get("project")
-                    repo = h.get("x-hivemind-repo", "")
-                    branch = h.get("x-hivemind-branch")
+                    # X-Hivemind-*: hooks installed before the rename to Mímir.
+                    project = (h.get("x-mimir-project") or h.get("x-hivemind-project")
+                               or request.query_params.get("project"))
+                    repo = h.get("x-mimir-repo") or h.get("x-hivemind-repo", "")
+                    branch = h.get("x-mimir-branch") or h.get("x-hivemind-branch")
                 result = await commits.report_commits(conn, caller, items, project=project or None,
                                                       repo=repo, branch=branch)
-            except HivemindError as e:
+            except MimirError as e:
                 return JSONResponse(e.to_dict(), e.http_status)
             except ValueError:
                 return JSONResponse({"error": "invalid_argument", "message": "body is not valid JSON"}, 400)
@@ -662,11 +664,11 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
                 rows = await commits.recent_commits(
                     conn, caller, project, limit=100,
                     unlinked_only=request.query_params.get("unlinked") == "1") if project else []
-            except HivemindError as e:
+            except MimirError as e:
                 return PlainTextResponse(e.message, e.http_status)
             try:
                 sugg = await commits.open_suggestions(conn, caller, project) if project else []
-            except HivemindError:
+            except MimirError:
                 sugg = []
         ctx.update(commits=rows, unlinked=request.query_params.get("unlinked") == "1", active="commits",
                    suggestions=sugg)
@@ -681,7 +683,7 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
             try:
                 await commits.link_commit(conn, caller, request.path_params["id"], str(form.get("sha", "")))
                 entry = await entries.get_entry(conn, caller, request.path_params["id"], history=20)
-            except HivemindError as e:
+            except MimirError as e:
                 return PlainTextResponse(e.message, e.http_status)
         return templates.TemplateResponse(request, "_detail.html", {"entry": entry, "caller": caller},
                                           headers=_changed(entry["short_id"]))
@@ -735,7 +737,7 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
         ],
         middleware=[
             Middleware(HostGuard, allowed_hosts=allowed_hosts),
-            Middleware(SessionMiddleware, secret_key=settings.secret_key, session_cookie="hm_session",
+            Middleware(SessionMiddleware, secret_key=settings.secret_key, session_cookie="mm_session",
                        max_age=SESSION_DAYS * 86400, same_site="strict", https_only=https),
         ],
     )

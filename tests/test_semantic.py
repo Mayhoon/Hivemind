@@ -21,13 +21,13 @@ import pytest_asyncio
 from sqlalchemy import text
 
 from conftest import ROOT_CALLER
-from hivemind import embeddings
-from hivemind.embeddings.providers import (
+from mimir import embeddings
+from mimir.embeddings.providers import (
     QWEN3_PREFIX, EmbedConfig, OllamaProvider, OpenAICompatibleProvider, ProviderError,
     SentenceTransformersProvider, config_from_env,
 )
-from hivemind.service import admin, ask, entries
-from hivemind.service.entries import _COMMON, _WORD
+from mimir.service import admin, ask, entries
+from mimir.service.entries import _COMMON, _WORD
 
 DIMS = 64
 CONCEPTS = {

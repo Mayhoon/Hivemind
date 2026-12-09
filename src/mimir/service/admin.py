@@ -1,5 +1,5 @@
 """Projects, clients and tokens. Agents never reach these; the web UI (admin
-scope) and the `hivemind` command line do."""
+scope) and the `mimir` command line do."""
 
 from __future__ import annotations
 
@@ -14,12 +14,15 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from .errors import Forbidden, InvalidArgument, NotFound
 from .model import SCOPES, Caller
 
-TOKEN_PREFIX = "hm_"
+TOKEN_PREFIX = "mm_"
+# Tokens issued while the project was called Hivemind start with hm_; they stay
+# valid (tokens are checked by hash, the prefix only rejects junk early).
+TOKEN_PREFIXES = ("mm_", "hm_")
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9\-_]{0,62}$")
 
 
 def new_token() -> str:
-    """hm_ followed by 32 random bytes in base64url."""
+    """mm_ followed by 32 random bytes in base64url."""
     return TOKEN_PREFIX + secrets.token_urlsafe(32)
 
 
@@ -52,7 +55,7 @@ async def caller_for_client(conn: AsyncConnection, client_id: UUID | str) -> Cal
 
 
 async def client_by_token(conn: AsyncConnection, token: str):
-    if not token.startswith(TOKEN_PREFIX):
+    if not token.startswith(TOKEN_PREFIXES):
         return None
     return (await conn.execute(text("""
         UPDATE clients SET last_seen_at = now()
@@ -90,7 +93,7 @@ async def ensure_project(conn: AsyncConnection, caller: Caller, slug: str, name:
     """The agents' create_project: makes the project if it is missing and
     returns it either way (created says which), so an agent opening a new
     repository can set its project up without the web UI. Projects go into
-    the `private` group; Hivemind holds private projects only.
+    the `private` group; Mímir holds private projects only.
 
     A token limited to certain projects cannot add one: its owner chose
     which projects it reaches, and a new project would widen that."""
@@ -161,8 +164,8 @@ async def create_client(conn: AsyncConnection, caller: Caller | None, name: str,
         return r[0]
 
     token = token or new_token()
-    if not token.startswith(TOKEN_PREFIX) or len(token) < 24:
-        raise InvalidArgument("a token starts with hm_ and is at least 24 characters")
+    if not token.startswith(TOKEN_PREFIXES) or len(token) < 24:
+        raise InvalidArgument("a token starts with mm_ (or the older hm_) and is at least 24 characters")
     row = (await conn.execute(text("""
         INSERT INTO clients (name, token_hash, token_prefix, scopes, group_ids, project_ids, default_project_id)
         VALUES (:n, :h, :p, CAST(:sc AS text[]), CAST(:g AS uuid[]), CAST(:pr AS uuid[]), :d)

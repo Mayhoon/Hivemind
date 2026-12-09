@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import text
 
 from conftest import ADMIN_TOKEN, ROOT_CALLER
-from hivemind.service import Forbidden, InvalidArgument, NotFound, admin, commits, entries, retention
+from mimir.service import Forbidden, InvalidArgument, NotFound, admin, commits, entries, retention
 from test_http import server  # noqa: F401  (the module-scoped server fixture)
 
 
@@ -151,10 +151,10 @@ async def test_screens(server, world):  # noqa: F811
         assert web.get("/").headers["location"] == "/overview"
         page = web.get("/overview")
         assert page.status_code == 200 and "Open requirements" in page.text and "Quick add" in page.text
-        assert web.get("/overview?project=hivemind").status_code == 200
+        assert web.get("/overview?project=mimir").status_code == 200
 
         # Quick add lands on the new entry.
-        r = web.post("/overview/add", data={"kind": "reminder", "title": "Quick one", "project": "hivemind",
+        r = web.post("/overview/add", data={"kind": "reminder", "title": "Quick one", "project": "mimir",
                                             "priority": "normal"}, headers={"Origin": server})
         assert r.status_code == 303 and r.headers["location"].startswith("/entries/")
         sid = r.headers["location"].split("/")[2].split("?")[0]
@@ -173,7 +173,7 @@ async def test_screens(server, world):  # noqa: F811
         assert r.status_code == 200 and "<h1" in r.text and ">Quick one<" in r.text
 
         # Linking by short id from the detail pane; a bad id is shown, not dropped.
-        other = web.post("/overview/add", data={"kind": "decision", "title": "Linked rule", "project": "hivemind"},
+        other = web.post("/overview/add", data={"kind": "decision", "title": "Linked rule", "project": "mimir"},
                          headers={"Origin": server}).headers["location"].split("/")[2].split("?")[0]
         r = web.post(f"/entries/{sid}/links", data={"relation": "relates_to", "target": other}, headers=hx)
         assert "Linked rule" in r.text
@@ -187,15 +187,15 @@ async def test_screens(server, world):  # noqa: F811
         assert r.status_code == 200 and "Quick one" in r.text
 
         # Filters: path, sort, archived.
-        assert web.get("/entries?project=hivemind&sort=priority").status_code == 200
-        assert web.get("/entries?project=hivemind&path=src/x.py").status_code == 200
-        assert "archived result" in web.get("/entries?project=hivemind&state=archived").text
+        assert web.get("/entries?project=mimir&sort=priority").status_code == 200
+        assert web.get("/entries?project=mimir&path=src/x.py").status_code == 200
+        assert "archived result" in web.get("/entries?project=mimir&state=archived").text
 
-        settings = web.get("/projects/hivemind/settings")
+        settings = web.get("/projects/mimir/settings")
         assert settings.status_code == 200 and "pre-push" in settings.text and "Trash" in settings.text
-        r = web.post("/projects/hivemind/settings", data={"name": "Hivemind!", "description": "memory"},
+        r = web.post("/projects/mimir/settings", data={"name": "Mímir!", "description": "memory"},
                      headers={"Origin": server})
-        assert "Saved." in r.text and 'value="Hivemind!"' in r.text
+        assert "Saved." in r.text and 'value="Mímir!"' in r.text
         assert web.get("/projects/nope/settings").status_code == 404
 
         # htmx comes from the app, not a CDN.
@@ -209,8 +209,8 @@ async def test_screens(server, world):  # noqa: F811
         web.post(f"/entries/{g}/delete", headers=hx)
         assert "Global and deleted" in web.get("/overview?project=global").text
         assert "Global and deleted" in web.get("/overview").text           # every project's trash
-        assert "Global and deleted" not in web.get("/overview?project=hivemind").text
+        assert "Global and deleted" not in web.get("/overview?project=mimir").text
         r = web.post(f"/trash/{g}/restore?back=%2Foverview%3Fproject%3Dglobal", headers={"Origin": server})
         assert r.status_code == 303 and r.headers["location"] == "/overview?project=global"
         assert web.get(f"/entries/{g}", headers=hx).status_code == 200
-        assert web.get("/commits?project=hivemind").status_code == 200
+        assert web.get("/commits?project=mimir").status_code == 200

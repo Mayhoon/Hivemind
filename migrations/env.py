@@ -5,7 +5,7 @@ import asyncio
 from alembic import context
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from hivemind.config import database_url
+from mimir.config import database_url
 
 # Tests pass their own database through the Alembic config.
 url = context.config.get_main_option("sqlalchemy.url") or database_url()
