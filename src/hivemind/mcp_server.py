@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from fastmcp import FastMCP
-from fastmcp.exceptions import ToolError
+from fastmcp.exceptions import ResourceError, ToolError
 from fastmcp.server.dependencies import get_access_token
 from pydantic import Field
 from starlette.requests import Request
@@ -17,6 +17,7 @@ from starlette.responses import JSONResponse
 from . import __version__
 from .auth import HivemindTokenVerifier
 from .service.admin import AdminService
+from .service.briefing import BriefingService
 from .service.caller import Caller
 from .service.errors import ServiceError
 from .service.memory import MemoryService
@@ -26,20 +27,19 @@ Hivemind is the shared memory for this project. Other agents and earlier session
 recorded code changes, requirements, reminders and decisions here.
 
 How to use it:
-1. At the start of a task, call `search` with words from the task (and `list_projects` \
-if you don't know the project slug). Read active decisions before changing code: they are \
-rules that other agents follow too.
-2. Before editing files, call `search` with `paths` set to the files you plan to touch, to \
-find reminders and requirements attached to them.
-3. When you finish a change, call `record_change` with a short title, what changed and why, \
+1. At the start of every task, call `get_briefing` with the project (omit it if your client \
+has a default project), the files you expect to touch as `paths`, and a short `task` \
+description. Follow its rules: active decisions bind every agent.
+2. Before editing files you did not list, call `get_briefing` or `search` with those `paths`.
+3. Use `search` for anything else; `get_entry` gives the full text of an entry.
+4. When you finish a change, call `record_change` with a short title, what changed and why, \
 the files touched as `paths`, and `implements` for requirements it fulfils.
-4. Record lasting decisions with `record_decision`, new requirements with `add_requirement`, \
+5. Record lasting decisions with `record_decision`, new requirements with `add_requirement`, \
 and things someone must not forget with `add_reminder`.
-5. Close or update items with `set_status`. You may fully edit only entries your own client \
+6. Close or update items with `set_status`. You may fully edit only entries your own client \
 wrote; on others' entries add a note via `set_status` instead.
 
-Entries are referenced by their `id`. Project slugs can be omitted when your client has a \
-default project.
+Entries are referenced by their `id`.
 """
 
 Kind = Literal["change", "requirement", "reminder", "decision"]
@@ -75,6 +75,7 @@ def service_errors(fn):
 
 
 def build_mcp(memory: MemoryService, admin: AdminService, cache_seconds: int = 60) -> FastMCP:
+    briefing = BriefingService(memory)
     mcp = FastMCP(
         name="Hivemind",
         version=__version__,
@@ -90,6 +91,34 @@ def build_mcp(memory: MemoryService, admin: AdminService, cache_seconds: int = 6
 
     @mcp.tool(annotations=READ_ONLY)
     @service_errors
+    async def get_briefing(
+        project: Annotated[str | None, Field(description="Project slug; defaults to the client's project.")] = None,
+        paths: Annotated[
+            list[str] | None, Field(description="Files you expect to touch; adds entries attached to them.")
+        ] = None,
+        task: Annotated[str | None, Field(description="One or two sentences on what you are about to do.")] = None,
+        since_days: Annotated[int, Field(ge=1, le=90, description="How far back recent changes go.")] = 7,
+    ) -> dict[str, Any]:
+        """Call this first in every session. Returns, most urgent first: items triggered by commits, the
+        active rules and decisions, open requirements, due reminders, entries attached to `paths`, recent
+        changes, and the best matches for `task`. Bodies are shortened; use get_entry for full text."""
+        return await briefing.get_briefing(current_caller(), project=project, paths=paths, task=task, since_days=since_days)
+
+    @mcp.resource(
+        "hivemind://projects/{slug}/briefing",
+        name="project_briefing",
+        description="The session briefing for a project (same as get_briefing without paths or task).",
+        mime_type="application/json",
+    )
+    async def briefing_resource(slug: str) -> str:
+        try:
+            result = await briefing.get_briefing(current_caller(), project=slug)
+        except ServiceError as err:
+            raise ResourceError(str(err)) from None
+        return json.dumps(result, ensure_ascii=False)
+
+    @mcp.tool(annotations=READ_ONLY)
+    @service_errors
     async def search(
         query: Annotated[str, Field(description="Words or a question. Empty lists entries by filters only.")] = "",
         project: Annotated[str | None, Field(description="Project slug. Includes the global entries of its group.")] = None,
@@ -102,6 +131,9 @@ def build_mcp(memory: MemoryService, admin: AdminService, cache_seconds: int = 6
         since: Annotated[datetime | None, Field(description="Only entries updated after this time (ISO 8601).")] = None,
         include_archived: bool = False,
         limit: Annotated[int, Field(ge=1, le=50)] = 10,
+        match: Annotated[
+            Literal["all", "any"], Field(description="'all' words must match, or rank by 'any' word (for sentences).")
+        ] = "all",
     ) -> dict[str, Any]:
         """Search the shared memory by keywords and filters. Returns ranked hits with a short snippet; call
         get_entry for the full text."""
@@ -116,6 +148,7 @@ def build_mcp(memory: MemoryService, admin: AdminService, cache_seconds: int = 6
             since=since,
             include_archived=include_archived,
             limit=limit,
+            match=match,
         )
 
     @mcp.tool(annotations=READ_ONLY)
