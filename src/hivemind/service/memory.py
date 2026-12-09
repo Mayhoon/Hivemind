@@ -35,6 +35,12 @@ INITIAL_STATUS = {"change": "recorded", "requirement": "open", "reminder": "open
 OPEN_STATUSES = {"requirement": ("open", "in_progress"), "reminder": ("open", "snoozed"), "decision": ("active",)}
 PRIORITIES = ("low", "normal", "high")
 WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)  # letters and digits; matches how the 'simple' parser splits
+# Dropped from "any word" queries, where they would match nearly everything.
+STOPWORDS = frozenset(
+    "a an and are as at be by for from has have in is it its of on or the this that to was we with will "
+    "add make use fix update change new "
+    "der die das ein eine und oder ist sind in im mit von zu zum zur für auf den dem des nicht".split()
+)
 RELATIONS = ("implements", "relates_to", "blocks", "supersedes")
 EDITABLE_FIELDS = ("title", "body", "priority", "tags", "paths", "due_at", "status")
 
@@ -522,8 +528,13 @@ class MemoryService:
         since: datetime | None = None,
         include_archived: bool = False,
         limit: int = 10,
+        match: str = "all",
     ) -> dict[str, Any]:
-        """Keyword search with filters. Semantic search joins in milestone 3."""
+        """Keyword search with filters. Semantic search joins in milestone 3.
+
+        ``match="all"`` needs every word (as a prefix); ``match="any"`` ranks entries by
+        how many of the words they contain, which suits sentences such as task descriptions.
+        """
         caller.require(READ)
         limit = max(1, min(int(limit), 50))
         query = (query or "").strip()
@@ -564,8 +575,11 @@ class MemoryService:
                 # ... OR every word as a prefix, so "receipt" finds "receipts" and
                 # "wareneingang" finds "WareneingangService".
                 words = WORD_RE.findall(query.lower())
+                if match == "any":
+                    words = [w for w in words if w not in STOPWORDS and len(w) > 1] or words
+                joiner = " | " if match == "any" else " & "
                 if words:
-                    prefix = func.to_tsquery(simple, " & ".join(f"{w}:*" for w in words))
+                    prefix = func.to_tsquery(simple, joiner.join(f"{w}:*" for w in words))
                     tsq = tsq.op("||")(prefix)
                 rank = func.ts_rank_cd(entries.c.search_tsv, tsq)
                 snippet = func.ts_headline(

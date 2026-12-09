@@ -115,3 +115,31 @@ async def test_reader_token_cannot_write(server, world):
     async with Client(f"{server}/mcp", auth=world["tokens"]["reader"]) as client:
         with pytest.raises(ToolError, match="forbidden"):
             await client.call_tool("record_change", {"title": "x", "body": "y", "project": "alpha"})
+
+
+async def test_briefing_tool_and_resource(server, world):
+    import json
+
+    async with Client(f"{server}/mcp", auth=world["tokens"]["agent_a"]) as client:
+        await client.call_tool("record_decision", {"title": "Receipts are idempotent", "body": "Retry-safe",
+                                                   "paths": ["src/receipts/**"]})
+        await client.call_tool("add_reminder", {"title": "Rotate keys", "group": "private"})
+        brief = (await client.call_tool(
+            "get_briefing", {"paths": ["src/receipts/api.py"], "task": "idempotent receipts retry"}
+        )).structured_content
+        assert brief["project"]["slug"] == "alpha"
+        assert [i["title"] for i in brief["sections"]["rules"]["items"]] == ["Receipts are idempotent"]
+        assert [i["title"] for i in brief["sections"]["reminders"]["items"]] == ["Rotate keys"]
+        assert brief["sections"]["path_matches"]["items"][0]["see"] == "listed above"
+
+        templates = await client.list_resource_templates()
+        assert any(t.uri_template == "hivemind://projects/{slug}/briefing" for t in templates)
+        contents = await client.read_resource("hivemind://projects/alpha/briefing")
+        data = json.loads(contents[0].text)
+        assert data["project"]["slug"] == "alpha"
+
+
+async def test_briefing_resource_respects_access(server, world):
+    async with Client(f"{server}/mcp", auth=world["tokens"]["alpha_only"]) as client:
+        with pytest.raises(Exception, match="not found"):
+            await client.read_resource("hivemind://projects/beta/briefing")

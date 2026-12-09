@@ -6,18 +6,21 @@ with their own token, search what others recorded, and write back what they chan
 decided.
 
 The design is in the spec doc (*Hivemind — Shared Memory MCP Server, Spec v0.1*). This
-repository is built in milestones; **milestone 1 (core)** is done:
+repository is built in milestones; **milestones 1 (core) and 2 (briefing)** are done:
 
 - Postgres schema with groups, projects, clients, entries, links and history
 - Per-client bearer tokens, scopes (`read`, `write`, `admin`), project and group allow-lists
-- MCP tools: `search`, `get_entry`, `list_projects`, `record_change`, `add_requirement`,
-  `add_reminder`, `record_decision`, `update_entry`, `set_status`, `link_entries`
+- MCP tools: `get_briefing`, `search`, `get_entry`, `list_projects`, `record_change`,
+  `add_requirement`, `add_reminder`, `record_decision`, `update_entry`, `set_status`, `link_entries`
+- Session briefing in one call: items triggered by commits, active rules, open requirements,
+  due reminders, entries attached to the files you'll touch, recent changes, matches for your
+  task; kept under a size budget. Also readable as the resource `hivemind://projects/{slug}/briefing`
 - Keyword search (exact words, phrases, `OR`, `-exclusions`, word prefixes, and a
   substring fallback for identifiers), filters by kind, status, tags, time and file globs
 - Edit rights: agents fully edit only their own entries; on others they change status or add notes
 - A `hivemind` command line for groups, projects and tokens
 
-Coming next: `get_briefing` (2), semantic search and `ask` (3), git import (4), web UI (5).
+Coming next: semantic search and `ask` (3), git import (4), web UI (5).
 
 ## Run it on your PC
 
@@ -89,8 +92,9 @@ reliably, add this to the project's `CLAUDE.md` or `AGENTS.md`:
 ```markdown
 ## Shared memory
 This project uses the `hivemind` MCP server as shared memory between agents.
-- Before starting, `search` it for the task and read active decisions.
-- Before editing files, `search` with `paths` set to those files.
+- Start every task with `get_briefing`, passing the files you expect to touch as `paths`
+  and a one-line `task`. Active decisions in it are rules for every agent.
+- Before editing other files, call `get_briefing` or `search` with those `paths`.
 - When done, `record_change` with what changed, why, and the files touched.
 ```
 
