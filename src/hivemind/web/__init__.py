@@ -545,6 +545,9 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
                                             global_only=project == "global", per_section=8)
             except HivemindError as e:
                 return PlainTextResponse(e.message, e.http_status)
+            # A project's trash is on its settings page. Global entries have no
+            # project, so theirs is here; the all-projects view shows every one.
+            trash = await retention.trash(conn, caller, project or None) if project in ("", "global") else None
         if project:
             rows = [r for r in rows if (r["slug"] or "global") == project]
         keys = ("requirements", "requirements_high", "reminders", "overdue", "due_soon", "triggered",
@@ -552,6 +555,8 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
         totals = {k: sum(r[k] for r in rows) for k in keys}
         # The list rows (_macros.row) read f, entry and qs, as on the entries page.
         ctx.update(f={"project": project}, entry=None, qs=lambda **o: urlencode({"project": project} if project else {}))
+        ctx.update(trash=trash, trash_days=retention.TRASH_DAYS,
+                   back=f"/overview?{urlencode({'project': project})}" if project else "/overview")
         ctx.update(active="overview", rows=rows, totals=totals,
                    sections={s["key"]: s for s in board}, error=request.query_params.get("error"))
         return templates.TemplateResponse(request, "overview.html", ctx)

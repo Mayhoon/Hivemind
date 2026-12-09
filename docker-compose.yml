@@ -3,9 +3,11 @@
 # listens on a public interface.
 #
 # Ollama serves the embedding model on the GPU (NVIDIA Container Toolkit).
-# The app does not wait for it: until the model answers, search is
-# keyword-only and says semantic: false. Pull the model once:
+# It is opt-in (profile "semantic"): without it, set EMBED_PROVIDER=none and
+# search is keyword-only. To add it:
+#   docker compose --profile semantic up -d
 #   docker compose exec ollama ollama pull qwen3-embedding:0.6b
+# then remove EMBED_PROVIDER=none from .env and restart hivemind.
 
 services:
   hivemind:
@@ -22,6 +24,7 @@ services:
 
   ollama:
     image: ollama/ollama
+    profiles: ["semantic"]
     restart: unless-stopped
     environment:
       # Keep the model loaded; a cold load on every query would blow the 5 s budget.

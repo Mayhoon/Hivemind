@@ -54,6 +54,24 @@
           </tbody>
         </table>
         {% endif %}
+
+        {% if trash is not none %}
+        <div class="h">Trash <span style="font-weight:400">· {{ 'global entries' if project == 'global' else 'every project' }}, removed for good after {{ trash_days }} days</span></div>
+        {% if trash %}
+        <table class="t" style="max-width:none">
+          <thead><tr><th>Entry</th><th>Project</th><th>Kind</th><th>Deleted</th><th>Removed in</th><th></th></tr></thead>
+          <tbody>
+          {% for e in trash %}
+            <tr><td><span class="sid" style="margin-right:8px">{{ e.short_id }}</span>{{ e.title }}</td>
+              <td>{{ e.project or 'Global' }}</td><td>{{ e.kind }}</td>
+              <td class="when" style="text-align:left">{{ e.deleted_at|ago }} ago</td>
+              <td>{{ e.days_left }} day{{ 's' if e.days_left != 1 }}</td>
+              <td style="text-align:right"><form method="post" action="/trash/{{ e.short_id }}/restore?back={{ back|urlencode }}" hx-boost="false"><button class="btn sm">Restore</button></form></td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        {% else %}<p class="quiet">Nothing deleted in the last {{ trash_days }} days.</p>{% endif %}
+        {% endif %}
       </div>
 
       <aside>

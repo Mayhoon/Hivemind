@@ -31,18 +31,24 @@ docker compose up -d --build
 ```
 
 This starts the app on `127.0.0.1:8000` (MCP at `/mcp`, web UI at `/`),
-Postgres with pgvector, and Ollama on the GPU (needs the NVIDIA Container
-Toolkit). Migrations run when the app starts. On an empty database,
+Postgres with pgvector, and the nightly backup. Migrations run when the app
+starts. On an empty database,
 `BOOTSTRAP_ADMIN_TOKEN` becomes the first admin client: sign in to the web UI
 with it.
 
-Pull the embedding model once (about 640 MB):
+Search is keyword-only out of the box (`EMBED_PROVIDER=none`). That is
+enough for a small memory; search by meaning pays off once there are hundreds
+of entries in different wording or languages. To add it, start Ollama on the
+GPU (needs the NVIDIA Container Toolkit) and pull the model (about 640 MB):
 
 ```bash
+docker compose --profile semantic up -d
 docker compose exec ollama ollama pull qwen3-embedding:0.6b
 ```
 
-Until it answers, search is keyword only and says `semantic: false`; the line
+Then remove `EMBED_PROVIDER=none` from `.env` and run
+`docker compose up -d hivemind`; the worker embeds every entry. Until the
+model answers, search stays keyword-only and says `semantic: false`; the line
 above your name in the web UI shows which, and why. If that model is not
 available, use `EMBED_MODEL=bge-m3` (also 1024 dimensions).
 
@@ -168,6 +174,10 @@ Sign in at `/login` with an admin-scoped token. The six screens:
 | Clients & tokens | Create (shown once), scopes, default project, revoke, last use |
 | Project settings | Name and description, commit hook setup, agent snippet, search status, retention, trash |
 
+htmx (2.0.11) is served from `/static`, so the UI loads nothing from third
+parties and works offline. To upgrade it, replace
+`src/hivemind/web/static/htmx.min.js` with the new release's `dist/htmx.min.js`.
+
 Restoring a version makes its title, body and status current again as a new
 version, so nothing is lost; the history stores only those three fields, so
 priority, tags and paths stay as they are.
@@ -280,14 +290,13 @@ rule; `mcp_server.py` and `web/` are thin layers over it.
 
 ## Known gaps
 
-- htmx is loaded from unpkg.com, so the UI needs internet access in the
-  browser. It should be served from `/static` instead.
 - The schema has project groups, but there is one, `private`, and the UI has
   no group management. Nothing needs more: work projects stay out.
 - The UI design mock is `design/ui-mock.html`.
 - Deleting entries happens from the entry's detail pane, while the trash
-  lives in Project settings; the spec puts deleting there too. Global entries
-  have no project, so their trash is not shown yet.
+  lives in Project settings (a project's) and on the Overview (global entries,
+  and every project's on the all-projects view); the spec puts deleting in
+  settings too.
 - Semantic search has not yet run against the real Qwen3 model. The two
   similarity thresholds (`EMBED_MIN_SIMILARITY`, `EMBED_SEARCH_FLOOR`) are
   guesses until it has.

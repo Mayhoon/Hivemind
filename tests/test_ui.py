@@ -174,4 +174,20 @@ async def test_screens(server, world):  # noqa: F811
                      headers={"Origin": server})
         assert "Saved." in r.text and 'value="Hivemind!"' in r.text
         assert web.get("/projects/nope/settings").status_code == 404
+
+        # htmx comes from the app, not a CDN.
+        assert '<script src="/static/htmx.min.js">' in web.get("/overview").text
+        js = web.get("/static/htmx.min.js")
+        assert js.status_code == 200 and 'version:"2.0.11"' in js.text
+
+        # A global entry's trash is on the Overview: it has no project settings page.
+        g = web.post("/overview/add", data={"kind": "decision", "title": "Global and deleted", "project": ""},
+                     headers={"Origin": server}).headers["location"].split("/")[2].split("?")[0]
+        web.post(f"/entries/{g}/delete", headers=hx)
+        assert "Global and deleted" in web.get("/overview?project=global").text
+        assert "Global and deleted" in web.get("/overview").text           # every project's trash
+        assert "Global and deleted" not in web.get("/overview?project=hivemind").text
+        r = web.post(f"/trash/{g}/restore?back=%2Foverview%3Fproject%3Dglobal", headers={"Origin": server})
+        assert r.status_code == 303 and r.headers["location"] == "/overview?project=global"
+        assert web.get(f"/entries/{g}", headers=hx).status_code == 200
         assert web.get("/commits?project=hivemind").status_code == 200
