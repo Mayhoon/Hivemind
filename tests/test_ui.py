@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import text
 
 from conftest import ADMIN_TOKEN, ROOT_CALLER
-from hivemind.service import Forbidden, NotFound, admin, commits, entries, retention
+from hivemind.service import Forbidden, InvalidArgument, NotFound, admin, commits, entries, retention
 from test_http import server  # noqa: F401  (the module-scoped server fixture)
 
 
@@ -118,6 +118,29 @@ async def test_a_dismissed_suggestion_is_not_offered_again(conn, world):
     await commits.dismiss_suggestion(conn, a, e["id"], sha)
     assert "suggested_commits" not in await entries.get_entry(conn, a, e["id"])
     assert await commits.open_suggestions(conn, a, "dismiss") == []
+
+
+async def test_agents_create_their_project(conn, world):
+    row, _ = await admin.create_client(conn, ROOT_CALLER, "fresh-agent", scopes=("read", "write"))
+    fresh = await admin.caller_for_client(conn, row["id"])
+
+    # No default project: a change without one is refused, and the error says what to do.
+    with pytest.raises(InvalidArgument, match="create_project"):
+        await entries.create_entry(conn, fresh, "change", title="Where does this go?")
+
+    made = await admin.ensure_project(conn, fresh, "New-Repo", name="New repo")
+    assert made == {"slug": "new-repo", "name": "New repo", "description": "", "created": True}
+    again = await admin.ensure_project(conn, fresh, "new-repo")
+    assert again["created"] is False and again["name"] == "New repo"
+    e = await entries.create_entry(conn, fresh, "change", title="First change", project="new-repo")
+    assert e["project"] == "new-repo"
+
+    with pytest.raises(InvalidArgument):
+        await admin.ensure_project(conn, fresh, "global")
+    with pytest.raises(Forbidden):                       # read-only token
+        await admin.ensure_project(conn, world["reader"]["caller"], "another")
+    with pytest.raises(Forbidden):                       # limited to certain projects
+        await admin.ensure_project(conn, world["hm-only"]["caller"], "another")
 
 
 async def test_screens(server, world):  # noqa: F811

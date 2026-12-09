@@ -2,7 +2,9 @@
 
 The spec's 13 tools: get_briefing (also a resource), ask, search,
 get_entry, list_projects, recent_commits, and the create, update, status and
-link tools. Commits arrive through the hook's POST /api/commits, not MCP.
+link tools; plus create_project, so an agent in a new repository needs no
+web UI first (decided 10 Dec 2026). Commits arrive through the hook's
+POST /api/commits, not MCP.
 
 Tool descriptions cost context in every agent session, so each docstring says
 when to use the tool and no more.
@@ -24,7 +26,7 @@ from .auth import HivemindTokenVerifier
 from .service import Caller, HivemindError, admin, ask as ask_service, briefing, commits, entries
 from .snippet import INSTRUCTIONS
 
-Project = Annotated[str | None, Field(description="Project slug. Omit to use this client's default project.")]
+Project = Annotated[str | None, Field(description="Project slug: the repository's folder name in lower case.")]
 Tags = Annotated[list[str] | None, Field(description="Short topic tags.")]
 Paths = Annotated[list[str] | None, Field(description="Gitignore-style globs of the files this concerns, e.g. src/auth/**.")]
 Priority = Literal["low", "normal", "high"]
@@ -126,6 +128,15 @@ def build_mcp(public_url: str | None = None) -> FastMCP:
         return await _run(entries.list_projects)
 
     # ---- write -----------------------------------------------------------
+
+    @mcp.tool
+    async def create_project(
+        slug: Annotated[str, Field(description="The repository's folder name in lower case: letters, digits, '-' and '_'.")],
+        name: Annotated[str, Field(description="Display name; defaults to the slug.")] = "",
+        description: str = "",
+    ) -> dict:
+        """Add the project for this repository if list_projects does not have it. Safe to call when it exists (created: false)."""
+        return await _run(admin.ensure_project, slug, name=name, description=description)
 
     @mcp.tool
     async def record_change(

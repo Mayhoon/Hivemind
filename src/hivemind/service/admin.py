@@ -85,6 +85,37 @@ async def create_project(conn: AsyncConnection, caller: Caller, slug: str, name:
     return dict(row)
 
 
+async def ensure_project(conn: AsyncConnection, caller: Caller, slug: str, name: str = "",
+                         description: str = "") -> dict:
+    """The agents' create_project: makes the project if it is missing and
+    returns it either way (created says which), so an agent opening a new
+    repository can set its project up without the web UI. Projects go into
+    the `private` group; Hivemind holds private projects only.
+
+    A token limited to certain projects cannot add one: its owner chose
+    which projects it reaches, and a new project would widen that."""
+    caller.require("write")
+    slug = _check_slug(slug)
+    row = (await conn.execute(text("SELECT id, group_id, slug, name, description FROM projects WHERE slug = :s"),
+                              {"s": slug})).mappings().first()
+    if row is not None:
+        if not caller.may_see(row["group_id"], row["id"]):
+            raise Forbidden(f"this token may not use project '{slug}'")
+        return {"slug": row["slug"], "name": row["name"], "description": row["description"], "created": False}
+    if caller.project_ids:
+        raise Forbidden("this token is limited to certain projects; add the project in the web UI")
+    g = (await conn.execute(text("SELECT id FROM project_groups WHERE slug = 'private'"))).first()
+    if g is None:
+        raise NotFound("no project group 'private'")
+    if caller.group_ids and g[0] not in caller.group_ids:
+        raise Forbidden("this token may not write to the private group")
+    row = (await conn.execute(text("""
+        INSERT INTO projects (group_id, slug, name, description)
+        VALUES (:g, :s, :n, :d) RETURNING slug, name, description
+    """), {"g": g[0], "s": slug, "n": (name or "").strip() or slug, "d": (description or "").strip()})).mappings().one()
+    return {**dict(row), "created": True}
+
+
 # ---- clients and tokens ----------------------------------------------------
 
 async def update_project(conn: AsyncConnection, caller: Caller, slug: str, *, name: str,

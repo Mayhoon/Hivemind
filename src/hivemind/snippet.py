@@ -6,6 +6,9 @@ INSTRUCTIONS = """\
 Hivemind is the shared memory of every agent and tool working on these
 projects: code changes, requirements, reminders and decisions.
 
+- The project is the repository's folder name in lower case, unless the
+  repository's CLAUDE.md or AGENTS.md names another. Pass it on every call.
+  If `list_projects` does not have it, `create_project` adds it.
 - Start every task with `get_briefing`: pass the project, the task in a
   sentence, and the paths you plan to edit. Follow the rules it lists and act
   on due reminders.
@@ -23,6 +26,29 @@ projects: code changes, requirements, reminders and decisions.
   On other clients' entries, use `set_status` with a note.
 - Never store secrets or credentials.
 """
+
+
+def user_snippet() -> str:
+    """For the user-level ~/.claude/CLAUDE.md, which Claude Code loads in every
+    folder: Hivemind then works in a new repository with no setup there. The
+    project comes from the folder name, and the agent adds it if missing."""
+    return (
+        "## Hivemind\n\n"
+        "The `hivemind` MCP server is the shared memory of every agent on this machine's projects. "
+        "Use it in every repository, unless the repository's own CLAUDE.md says otherwise.\n\n"
+        "- The project is the repository's folder name in lower case (letters, digits, `-`, `_`), unless the "
+        "repository's CLAUDE.md or AGENTS.md names another. Pass it as `project` on every call. If "
+        "`list_projects` does not have it, call `create_project` first.\n"
+        "- At the start of every task, call `get_briefing` with the project, the task in one sentence, and the "
+        "paths you expect to edit. Follow the rules it lists and act on due reminders.\n"
+        "- Before editing files you did not pass, call `get_briefing` again with those paths.\n"
+        "- When you are done, call `record_change` with what changed and why, the paths, and the commit SHAs "
+        "if you pushed (`recent_commits` with `unlinked_only: true` lists them). Record decisions with "
+        "`record_decision`, new requirements with `add_requirement`, and follow-ups with `add_reminder`.\n"
+        "- Put `hm:<short id>` in a commit message to link the commit to that entry.\n"
+        "- On another agent's entry, use `set_status` with a note. Never store secrets.\n"
+        "- If the server is not connected, work on without it.\n"
+    )
 
 
 def agent_snippet(project: str) -> str:

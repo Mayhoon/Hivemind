@@ -88,7 +88,7 @@ def _check_commit(c: dict) -> dict:
 async def _project(conn, caller: Caller, project: str | None):
     proj = await resolve_project(conn, caller, project) if project else await _default_project(conn, caller)
     if proj is None:
-        raise InvalidArgument("pass project: this client has no default project")
+        raise InvalidArgument("pass project: the repository's folder name in lower case (list_projects shows them; create_project adds a missing one)")
     return proj
 
 

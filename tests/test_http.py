@@ -72,7 +72,7 @@ async def test_mcp_round_trip(server, world):
         names = {t.name for t in await c.list_tools()}
         assert names == {"get_briefing", "ask", "search", "recent_commits", "get_entry", "list_projects", "record_change",
                          "add_requirement", "add_reminder", "record_decision", "update_entry",
-                         "set_status", "link_entries"}
+                         "set_status", "link_entries", "create_project"}
         assert "get_briefing" in (c.instructions or "")
 
         brief = await c.call_tool("get_briefing", {"project": "hivemind", "paths": ["src/x.py"], "task": "anything"})

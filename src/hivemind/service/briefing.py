@@ -135,7 +135,7 @@ async def get_briefing(
     caller.require("read")
     proj = await resolve_project(conn, caller, project) if project else await _default_project(conn, caller)
     if proj is None:
-        raise InvalidArgument("pass project: this client has no default project")
+        raise InvalidArgument("pass project: the repository's folder name in lower case (list_projects shows them; create_project adds a missing one)")
     since_days = max(1, min(int(since_days), 90))
     budget = max(1000, min(int(budget), 50_000))
     now = datetime.now(timezone.utc)

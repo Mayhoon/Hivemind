@@ -7,14 +7,17 @@ edit in its history names who wrote it. A client needs three things:
    `tailscale serve` runs (see the README), or `http://localhost:8000/mcp`
    on the home PC itself. The device must be in the tailnet.
 2. **A token**: *Clients & tokens* in the web UI (shown once), or
-   `docker compose exec hivemind hivemind client <name> --default-project <slug>`.
-   Give agents `read` and `write`; `admin` is for the web UI only. A default
-   project saves agents from passing `project` on every call.
+   `docker compose exec hivemind hivemind client <name>`.
+   Give agents `read` and `write`; `admin` is for the web UI only. Leave the
+   default project empty: agents pass the project on every call, and a
+   forgotten one is an error instead of an entry filed under the wrong one.
 3. **The header**: `Authorization: Bearer hm_…` on every request. The
    transport is Streamable HTTP.
 
-Then, per repository: the **agent snippet** and the **commit hook** (the
-project's *Agent setup* button, or *Project settings*).
+Then the **snippet** that tells agents to use it: once in your user-level
+`~/.claude/CLAUDE.md` for every repository (below), or per repository from
+the project's *Agent setup* button. The **commit hook** is per clone and
+optional.
 
 Never commit a token. Where a config file lives in a repository, use the
 client's environment-variable expansion (below) or keep the entry in the
@@ -49,7 +52,7 @@ your shell profile (PowerShell: `[Environment]::SetEnvironmentVariable("HIVEMIND
 then open a new terminal). It asks once before using a project's `.mcp.json`.
 
 Check: `claude mcp list` shows `hivemind` as connected, and in a session
-`/mcp` lists its 13 tools.
+`/mcp` lists its 14 tools.
 
 **With GLM or other models**: Claude Code pointed at another model provider
 (`ANTHROPIC_BASE_URL` and friends) uses its MCP servers exactly the same way.
@@ -96,6 +99,28 @@ claude.ai (web and app) cannot connect: it reaches connectors from
 Anthropic's cloud, and the server is only inside the tailnet (spec, Security).
 
 ## The snippet and the hook
+
+**For every repository at once**, put this in `~/.claude/CLAUDE.md`
+(`C:\Users\<you>\.claude\CLAUDE.md` on Windows). Claude Code loads it in
+every folder, so a new project needs no setup: on its first task the agent
+takes the folder name as the project, adds it with `create_project`, and
+starts recording. `hivemind snippet` prints the current text.
+
+```markdown
+## Hivemind
+
+The `hivemind` MCP server is the shared memory of every agent on this machine's projects. Use it in every repository, unless the repository's own CLAUDE.md says otherwise.
+
+- The project is the repository's folder name in lower case (letters, digits, `-`, `_`), unless the repository's CLAUDE.md or AGENTS.md names another. Pass it as `project` on every call. If `list_projects` does not have it, call `create_project` first.
+- At the start of every task, call `get_briefing` with the project, the task in one sentence, and the paths you expect to edit. Follow the rules it lists and act on due reminders.
+- Before editing files you did not pass, call `get_briefing` again with those paths.
+- When you are done, call `record_change` with what changed and why, the paths, and the commit SHAs if you pushed (`recent_commits` with `unlinked_only: true` lists them). Record decisions with `record_decision`, new requirements with `add_requirement`, and follow-ups with `add_reminder`.
+- Put `hm:<short id>` in a commit message to link the commit to that entry.
+- On another agent's entry, use `set_status` with a note. Never store secrets.
+- If the server is not connected, work on without it.
+```
+
+A repository's own `CLAUDE.md` can still name a different project; that wins.
 
 - The **agent snippet** goes into the repository's `CLAUDE.md` (Claude Code)
   or `AGENTS.md` (Cursor and others). It tells agents to call `get_briefing`

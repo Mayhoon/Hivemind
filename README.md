@@ -68,7 +68,7 @@ Create a token on **Clients & tokens** in the web UI (it is shown once), or
 from a shell:
 
 ```bash
-docker compose exec hivemind hivemind client claude-code-laptop --default-project hivemind
+docker compose exec hivemind hivemind client claude-code-laptop
 ```
 
 Claude Code:
@@ -82,12 +82,21 @@ Cursor and other clients take the same URL and header. **[docs/clients.md](docs/
 has the setup for Claude Code (user scope, or a shared `.mcp.json` without
 the token in it), Cursor and Python, and what each error means.
 
-Then open the project in the web UI and press **Agent setup**. It has two
-things for each repository:
+Leave the token without a default project. Agents then pass the project on
+every call, and a forgotten one is an error rather than an entry filed under
+the wrong project.
 
-- the **agent snippet** for `CLAUDE.md` or `AGENTS.md`, which tells agents to
-  start every task with `get_briefing`;
-- the **commit hook** setup, below.
+**Every repository, no setup per repository:** put the general snippet in
+`~/.claude/CLAUDE.md`, which Claude Code loads in every folder (print it with
+`hivemind snippet`, or copy it from [docs/clients.md](docs/clients.md)). It
+tells agents that the project is the repository's folder name, to add it with
+`create_project` if it is missing, and to start every task with
+`get_briefing`. A new folder in VS Code then gets its project on the first
+task.
+
+**One repository, a chosen name:** open the project in the web UI and press
+**Agent setup**. It has the snippet naming that project, for the repository's
+`CLAUDE.md` or `AGENTS.md`, and the **commit hook** setup, below.
 
 ## Backups
 
@@ -225,6 +234,7 @@ returns to the briefing when that time passes.
 | `search` | Hybrid search with filters (project, kinds, status, tags, paths, since) |
 | `get_entry` | Full entry with links, commits and the last 5 versions; takes the 8-character short id |
 | `list_projects` | Projects this client may access, with open-item counts |
+| `create_project` | Adds a missing project (in `private`), or returns the existing one; not for tokens limited to certain projects |
 | `recent_commits` | Reported commits with files and linked entries; `unlinked_only` finds SHAs for `record_change` |
 | `record_change` | A change you made, with paths, commits and the requirements it implements |
 | `add_requirement`, `add_reminder`, `record_decision` | One tool per kind, so each says when to use it |

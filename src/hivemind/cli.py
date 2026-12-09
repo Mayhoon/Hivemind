@@ -31,11 +31,18 @@ def main(argv: list[str] | None = None) -> None:
 
     sub.add_parser("clients", help="List clients.")
 
+    sn = sub.add_parser("snippet", help="Print the agent snippet: for ~/.claude/CLAUDE.md, or for one repository.")
+    sn.add_argument("--project", help="Name this project (for a repository's CLAUDE.md or AGENTS.md).")
+
     args = p.parse_args(argv)
     if args.cmd == "serve":
         import uvicorn
         uvicorn.run("hivemind.app:create_app", factory=True, host=args.host, port=args.port,
                     reload=args.reload, proxy_headers=True, forwarded_allow_ips="127.0.0.1")
+        return
+    if args.cmd == "snippet":
+        from .snippet import agent_snippet, user_snippet
+        print(agent_snippet(args.project) if args.project else user_snippet(), end="")
         return
     asyncio.run(_admin(args))
 

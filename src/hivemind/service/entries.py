@@ -503,7 +503,7 @@ async def create_entry(
     if proj is None and use_default_project:
         proj = await _default_project(conn, caller)
     if proj is None and kind in ("change", "requirement"):
-        raise InvalidArgument(f"a {kind} belongs to a project: pass project (no default project is set)")
+        raise InvalidArgument(f"a {kind} belongs to a project: pass project: the repository's folder name in lower case (list_projects shows them; create_project adds a missing one)")
     group_id = proj["group_id"] if proj else await _group_for_global(conn, caller)
     if proj is None and not caller.may_see(group_id, None):
         raise Forbidden("this client may not write to that group")
