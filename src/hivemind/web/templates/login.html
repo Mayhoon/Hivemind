@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Sign in · Hivemind{% endblock %}
+{% block body %}
+<div class="login">
+  <form class="box" method="post" action="/login" hx-boost="false">
+    <div class="logo"><svg viewBox="0 0 16 16"><path d="M8 1l6 3.5v7L8 15l-6-3.5v-7z" fill="#09090b"/></svg></div>
+    <h1>Sign in to Hivemind</h1>
+    <p>Paste a token with the admin scope. You stay signed in for 7 days.</p>
+    {% if error %}<div class="error">{{ error }}</div>{% endif %}
+    <div class="field"><input type="password" name="token" placeholder="hm_…" autofocus required autocomplete="current-password"></div>
+    <button class="btn primary" style="width:100%;justify-content:center;height:34px">Sign in</button>
+  </form>
+</div>
+{% endblock %}

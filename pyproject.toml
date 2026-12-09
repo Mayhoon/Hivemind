@@ -1,30 +1,38 @@
-[build-system]
-requires = ["setuptools>=68"]
-build-backend = "setuptools.build_meta"
-
 [project]
-name = "hivemind-mcp"
+name = "hivemind"
 version = "0.1.0"
-description = "A long-term memory shared by every agent, served over MCP, with a web UI."
+description = "Shared, searchable memory for AI agents: an MCP server over Postgres with a web UI."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 dependencies = [
-    "mcp>=2,<3",
-    "starlette",
-    "uvicorn",
+    "fastmcp>=4.2,<5",
+    "starlette>=1.0",
+    "uvicorn[standard]>=0.30",
+    "sqlalchemy[asyncio]>=2.0",
+    "asyncpg>=0.30",
+    "alembic>=1.13",
+    "jinja2>=3.1",
+    "python-multipart>=0.0.9",
+    "itsdangerous>=2.2",
+    "markdown-it-py>=3.0",
+    "pathspec>=0.12",
 ]
 
-[project.optional-dependencies]
-dev = ["pytest", "httpx"]
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "httpx>=0.27"]
 
 [project.scripts]
-hivemind = "hivemind.__main__:main"
+hivemind = "hivemind.cli:main"
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
 
-[tool.setuptools.package-data]
-hivemind = ["static/*"]
+[tool.hatch.build.targets.wheel]
+packages = ["src/hivemind"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"

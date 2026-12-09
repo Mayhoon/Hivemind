@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% set active = 'clients' %}
+{% block title %}Clients & tokens · Hivemind{% endblock %}
+{% block appclass %}two{% endblock %}
+{% block content %}
+<section class="main">
+  <div class="top"><span class="crumb">Admin / <b>Clients &amp; tokens</b></span></div>
+  <div class="page">
+    <h2>Clients &amp; tokens</h2>
+    <p class="sub">One token per agent, tool or machine, so every entry names who wrote it.</p>
+
+    {% if new_token %}
+    <div class="notice">
+      <b>Copy this token now — it is not shown again.</b>
+      <div class="copy" style="margin-top:8px"><code id="tok">{{ new_token }}</code>
+        <button class="btn sm" onclick="navigator.clipboard.writeText(document.getElementById('tok').textContent);toast('Token copied')">Copy</button></div>
+      <p style="margin:12px 0 4px;color:var(--text-2)">Connect Claude Code:</p>
+      <pre class="snippet">claude mcp add --transport http hivemind {{ mcp_url }} --header "Authorization: Bearer {{ new_token }}"</pre>
+    </div>
+    {% endif %}
+    {% if error %}<div class="error">{{ error }}</div>{% endif %}
+
+    <div class="card">
+      <form method="post" action="/clients" hx-boost="false">
+        <div class="grid2">
+          <div class="field"><label>Name</label><input type="text" name="name" required placeholder="claude-code-laptop"></div>
+          <div class="field"><label>Default project</label>
+            <select name="default_project"><option value="">None</option>
+              {% for p in projects %}<option value="{{ p.slug }}">{{ p.slug }}</option>{% endfor %}</select></div>
+        </div>
+        <div class="actions">
+          <div class="checks">
+            <label><input type="checkbox" name="scopes" value="read" checked> read</label>
+            <label><input type="checkbox" name="scopes" value="write" checked> write</label>
+            <label><input type="checkbox" name="scopes" value="admin"> admin</label>
+          </div>
+          <span style="flex:1"></span>
+          <button class="btn primary">Create token</button>
+        </div>
+      </form>
+    </div>
+
+    <table class="t">
+      <thead><tr><th>Client</th><th>Token</th><th>Scopes</th><th>Default project</th><th>Entries</th><th>Last seen</th><th></th></tr></thead>
+      <tbody>
+      {% for c in clients %}
+        <tr class="{{ 'revoked' if c.revoked_at }}">
+          <td>{{ c.name }}{% if c.id == caller.client_id %} <span class="scope">you</span>{% endif %}</td>
+          <td><span class="sid">{{ c.token_prefix }}…</span></td>
+          <td>{% for s in c.scopes %}<span class="scope {{ s }}">{{ s }}</span>{% endfor %}</td>
+          <td>{{ c.default_project or '—' }}</td>
+          <td>{{ c.entries }}</td>
+          <td class="when" style="text-align:left">{{ ((c.last_seen_at.isoformat())|ago ~ ' ago') if c.last_seen_at else 'never' }}</td>
+          <td style="text-align:right">
+            {% if c.revoked_at %}<span style="color:var(--text-3)">revoked</span>
+            {% elif c.id != caller.client_id %}
+            <form method="post" action="/clients/{{ c.id }}/revoke" hx-boost="false" onsubmit="return confirm('Revoke {{ c.name }}? Its agents lose access within a minute.')">
+              <button class="btn danger sm">Revoke</button></form>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Hivemind{% endblock %}</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='4' fill='%23f5a524'/><path d='M8 3l4.3 2.5v5L8 13l-4.3-2.5v-5z' fill='%2309090b'/></svg>">
+<link rel="stylesheet" href="/static/app.css">
+<script src="https://unpkg.com/htmx.org@2.0.11/dist/htmx.min.js"></script>
+</head>
+<body hx-boost="true">
+{% block body %}
+<div class="app {% block appclass %}{% endblock %}">
+  {% include "_rail.html" %}
+  {% block content %}{% endblock %}
+</div>
+{% endblock %}
+
+<dialog id="new-project">
+  <form method="post" action="/projects" hx-boost="false">
+    <h2>New project</h2>
+    <div class="field"><label for="np-name">Name</label><input type="text" id="np-name" name="name" required placeholder="Deltistore"></div>
+    <div class="field"><label for="np-slug">Slug</label><input type="text" id="np-slug" name="slug" required pattern="[a-z0-9][a-z0-9\-_]*" placeholder="deltistore">
+      <span class="hint">What agents pass as <code>project</code>. Lower-case, no spaces.</span></div>
+    <div class="field"><label for="np-desc">Description</label><input type="text" id="np-desc" name="description"></div>
+    <div class="actions"><span style="flex:1"></span><button type="button" class="btn ghost" onclick="this.closest('dialog').close()">Cancel</button><button class="btn primary">Create</button></div>
+  </form>
+</dialog>
+<div class="toast" id="toast"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

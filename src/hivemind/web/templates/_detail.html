@@ -1,0 +1,84 @@
+{% set e = entry %}
+{% set kind_label = {'change':'Change','requirement':'Requirement','reminder':'Reminder','decision':'Decision'}[e.kind] %}
+<div class="dhead k-{{ e.kind }}" data-entry="{{ e.id }}">
+  <span class="kind"><span class="dot kdot"></span>{{ kind_label }}</span><span class="sid">{{ e.short_id }}</span>
+  <div class="right">
+    <button class="btn ghost sm" onclick="navigator.clipboard.writeText('{{ e.short_id }}');toast('Copied {{ e.short_id }}')" title="Copy short id">Copy id</button>
+    <a class="btn sm" id="edit-entry" href="/entries/{{ e.short_id }}/edit" hx-get="/entries/{{ e.short_id }}/edit" hx-target="#detail" hx-push-url="false">Edit <kbd>E</kbd></a>
+    <a class="btn ghost sm" href="/entries" hx-get="/entries" hx-target="body" title="Close (Esc)" id="close-detail">✕</a>
+  </div>
+</div>
+<div class="dbody">
+  <h1 class="{{ 'struck' if e.status in ('superseded', 'rejected') }}">{{ e.title }}</h1>
+  <dl class="props k-{{ e.kind }}">
+    <dt>Status</dt><dd>{% from "_macros.html" import status %}{{ status(e) }}</dd>
+    <dt>Priority</dt><dd><div class="prio {{ e.priority }}"><i></i><i></i><i></i></div>{{ e.priority|capitalize }}</dd>
+    <dt>Project</dt><dd>{% if e.project %}<span class="dot" style="background:{{ e.project|hue }}"></span>{{ e.project }}{% else %}<span style="color:var(--text-2)">Global</span>{% endif %}</dd>
+    <dt>Author</dt><dd>{{ e.author }} · v{{ e.version }}</dd>
+    <dt>Updated</dt><dd title="{{ e.updated_at|date }}">{{ e.updated_at|ago }} ago</dd>
+    {% if e.due_at %}<dt>Due</dt><dd>{{ e.due_at|date }} · {{ e.due_at|ago }}</dd>{% endif %}
+    {% if e.snoozed_until %}<dt>Snoozed until</dt><dd>{{ e.snoozed_until|date }}</dd>{% endif %}
+    {% if e.triggered_at %}<dt>Triggered</dt><dd><span class="flag triggered">{{ e.triggered_at|date }}</span></dd>{% endif %}
+    {% if e.tags %}<dt>Tags</dt><dd>{% for t in e.tags %}<a class="tag" href="/entries?tag={{ t }}&state=all">{{ t }}</a>{% endfor %}</dd>{% endif %}
+    {% if e.paths %}<dt>Paths</dt><dd>{% for p in e.paths %}<span class="path">{{ p }}</span>{% endfor %}</dd>{% endif %}
+  </dl>
+
+  <div class="md">{{ e.body|markdown if e.body else '' }}{% if not e.body %}<p style="color:var(--text-3)">No body.</p>{% endif %}</div>
+
+  {% if e.kind != 'change' %}
+  <div class="h">Status</div>
+  <form class="statusform" hx-post="/entries/{{ e.short_id }}/status" hx-target="#detail">
+    <div class="rowf">
+      <select name="status" style="width:auto" onchange="this.form.querySelector('.snooze').hidden = this.value !== 'snoozed'">
+        {% for s in STATUSES[e.kind] %}<option value="{{ s }}" {{ 'selected' if s == e.status }}>{{ s|replace('_',' ') }}</option>{% endfor %}
+      </select>
+      <input type="date" name="snoozed_until" class="snooze" {{ 'hidden' if e.status != 'snoozed' }} style="width:auto" title="Snooze until">
+      <span style="flex:1"></span>
+      <button class="btn sm">Set status</button>
+    </div>
+    <textarea name="note" rows="2" style="min-height:0" placeholder="Note (optional) — added to the body with a timestamp"></textarea>
+  </form>
+  {% endif %}
+
+  {% if e.links %}
+  <div class="h">Links</div>
+  {% for l in e.links %}
+    {% set rel = l.relation if l.direction == 'out' else {'implements':'implemented by','supersedes':'superseded by','blocks':'blocked by','relates_to':'relates to'}[l.relation] %}
+    <a class="link k-{{ l.kind }}" href="/entries/{{ l.short_id }}" hx-get="/entries/{{ l.short_id }}" hx-target="#detail" hx-push-url="/entries/{{ l.short_id }}">
+      <span class="rel">{{ rel|replace('_',' ') }}</span><span class="dot kdot"></span>
+      <span class="t {{ 'struck' if l.status in ('superseded','rejected') }}">{{ l.title }}</span>
+      <span class="sid" style="margin-left:auto">{{ l.short_id }}</span>
+    </a>
+  {% endfor %}
+  {% endif %}
+
+  {% if e.commits %}
+  <div class="h">Commits</div>
+  {% for c in e.commits %}
+    <div class="commit"><span class="sha">{{ c.sha[:8] }}</span><span class="m">{{ c.message or 'not imported yet' }}</span><span class="when">{{ c.committed_at|ago if c.committed_at }}</span></div>
+  {% endfor %}
+  {% endif %}
+
+  {% if e.history %}
+  <div class="h">History</div>
+  {% for h in e.history %}
+    {% set prev = e.history[loop.index] if loop.index < e.history|length else None %}
+    <div class="hist"><span class="v">v{{ h.version }}</span>
+      <span>{{ h.changed_by }}
+      {%- if not prev %} created
+      {%- else %}
+        {%- set parts = [] %}
+        {%- if h.status != prev.status %}{% set _ = parts.append('status → ' ~ h.status|replace('_', ' ')) %}{% endif %}
+        {%- if h.title != prev.title %}{% set _ = parts.append('title') %}{% endif %}
+        {%- if h.body != prev.body %}{% set _ = parts.append('body') %}{% endif %}
+        {{ ' changed ' ~ (parts|join(', ') if parts else 'details') }}
+      {%- endif %}</span>
+      <span class="when" style="margin-left:auto" title="{{ h.changed_at|date }}">{{ h.changed_at|ago }}</span></div>
+  {% endfor %}
+  {% endif %}
+
+  <div class="h">Danger</div>
+  <form hx-post="/entries/{{ e.short_id }}/delete" hx-target="#detail" hx-confirm="Delete “{{ e.title }}”? It can be restored for 30 days.">
+    <button class="btn danger sm">Delete entry</button>
+  </form>
+</div>

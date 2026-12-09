@@ -1,106 +1,106 @@
 # Hivemind
 
-A long-term memory shared by every agent you run. It is an MCP server that
-Claude Code, Claude Desktop or any other MCP client can write to and search,
-plus a web UI where you can watch what they remember and fix it.
+A self-hosted MCP server that gives every AI agent one shared, searchable
+memory per project: code changes, requirements, reminders and decisions.
+Agents connect over HTTP with their own token; people browse and edit the
+same memory in a web UI.
 
-Everything is stored in one SQLite file (`~/.hivemind/memory.db` by default).
-Each agent starts its own server process, and they all open that same file.
-SQLite's WAL mode lets them read and write it at the same time, so no daemon
-is needed.
+The design is in the spec (v0.1, 9 Dec 2026). This repository is at
+**milestone 1 of 6**.
 
-## Install
+| Milestone | State |
+|---|---|
+| 1. Core: Compose, schema and migrations, token auth, create/get/update/status tools, keyword search | **done** |
+| 2. Briefing: `get_briefing`, due and snooze logic, path globs, briefing resource | next |
+| 3. Semantic search: embedding providers and worker, HNSW, RRF merge, `ask` | |
+| 4. Git: mirror fetch, commit import, linking rules, `recent_commits` | |
+| 5. Web UI: overview, commits, settings, history diff and restore | Entries and Clients screens exist already |
+| 6. Hardening: testcontainers suite, nightly backup, client setup docs | |
 
-```powershell
-git clone https://github.com/Mayhoon/Hivemind
-cd Hivemind
-python -m venv .venv
-.\.venv\Scripts\pip install -e .
+## Run it
+
+On the home PC, with Docker:
+
+```bash
+cp .env.example .env      # then fill in the three secrets
+docker compose up -d --build
 ```
 
-You need Python 3.10+. This puts a `hivemind` command at `.venv\Scripts\hivemind.exe`
-(on macOS/Linux, `.venv/bin/hivemind`).
+This starts the app on `127.0.0.1:8000` (MCP at `/mcp`, web UI at `/`) and
+Postgres with pgvector. Migrations run when the app starts. On an empty
+database, `BOOTSTRAP_ADMIN_TOKEN` becomes the first admin client: sign in to
+the web UI with it.
+
+Publish it inside the tailnet only:
+
+```bash
+tailscale serve --bg 8000
+```
+
+Then set `PUBLIC_URL` in `.env` to the `https://<machine>.<tailnet>.ts.net`
+address and restart. The server rejects requests whose `Host` is neither
+localhost nor that name.
 
 ## Connect an agent
 
-**Claude Code**
+Create a token on **Clients & tokens** in the web UI (it is shown once), or
+from a shell:
 
-```powershell
-claude mcp add hivemind --scope user -e HIVEMIND_AGENT=claude-code -- C:\path\to\Hivemind\.venv\Scripts\hivemind.exe serve --ui
+```bash
+docker compose exec hivemind hivemind client claude-code-laptop --default-project hivemind
 ```
 
-**Claude Desktop**: add this to `claude_desktop_config.json`:
+Claude Code:
 
-```json
-{
-  "mcpServers": {
-    "hivemind": {
-      "command": "C:\\path\\to\\Hivemind\\.venv\\Scripts\\hivemind.exe",
-      "args": ["serve", "--ui"],
-      "env": { "HIVEMIND_AGENT": "claude-desktop" }
-    }
-  }
-}
+```bash
+claude mcp add --transport http hivemind https://<machine>.<tailnet>.ts.net/mcp \
+  --header "Authorization: Bearer hm_…"
 ```
 
-`HIVEMIND_AGENT` (or `--agent`) is the name recorded on every memory that
-server writes. The UI uses it to show which agent wrote what.
+Cursor and other clients take the same URL and header.
 
-`--ui` also serves the web UI at <http://localhost:7777>. If another server
-already has that port, the second one skips it, because one UI shows the
-whole database.
+## Tools (milestone 1)
 
-## Tools
+| Tool | Does |
+|---|---|
+| `search` | Keyword search with filters (project, kinds, status, tags, paths, since) |
+| `get_entry` | Full entry with links, commits and the last 5 versions; takes the 8-character short id |
+| `list_projects` | Projects this client may access, with open-item counts |
+| `record_change` | A change you made, with paths, commits and the requirements it implements |
+| `add_requirement`, `add_reminder`, `record_decision` | One tool per kind, so each says when to use it |
+| `update_entry` | Edit your own entry; needs the version you read (`version_conflict` otherwise) |
+| `set_status` | Status and an optional note, on any entry |
+| `link_entries` | `implements`, `relates_to`, `blocks`, `supersedes` |
 
-| Tool | What it does |
-| --- | --- |
-| `remember(content, tags, project, pinned)` | Store a memory. |
-| `recall(query, tags, project, limit)` | Full-text search, ranked by relevance with pinned memories first. An empty query lists the most recent. |
-| `get_memory(memory_id)` | Fetch one memory. |
-| `update_memory(memory_id, content?, tags?, project?, pinned?)` | Correct or retag a memory. |
-| `forget(memory_id)` | Delete a memory. |
-| `list_tags(project?)` / `list_projects()` | List every tag or project, with counts. |
+Errors come back as JSON with a code: `not_found`, `forbidden`,
+`version_conflict`, `invalid_status`, `invalid_argument`.
 
-The server also sends instructions to the agent: recall at the start of a
-task, remember things that stay true, never store secrets, and correct a wrong
-memory instead of adding one that contradicts it.
+**Search until milestone 3** is keyword only (`semantic: false`). The spec's
+keyword side (websearch plus prefix matching, `simple` configuration) needs
+every word, so a plain-language question rarely matches. Until vectors exist,
+it falls back to any-word matching, then to a substring match, and reports
+which in `match`.
 
-Search uses SQLite FTS5 with Porter stemming, so "decide" also finds
-"decision". Each word in the query is prefix-matched and the words are OR-ed,
-so you can type plain language without worrying about FTS syntax.
+## Develop
 
-## Web UI
-
-```powershell
-hivemind ui
+```bash
+uv sync
+docker compose up -d db
+uv run pytest            # creates and migrates a hivemind_test database
+uv run hivemind serve    # reads .env; DATABASE_URL defaults to the db container
 ```
 
-This opens <http://localhost:7777>. In the UI you can:
+The tests run against a real Postgres: the service rules, the MCP tools over
+HTTP with real tokens, and the web UI's sign-in and guards. They do not run
+JavaScript, so a change to the UI's behaviour still needs a look in a browser.
 
-- search, and filter by project, agent or tag
-- add, edit, pin and delete memories (press Ctrl+Enter to save)
-- watch new writes from any agent appear, highlighted, within 3 seconds
+Layout: `service/` is plain Python with no MCP or HTTP types and holds every
+rule; `mcp_server.py` and `web/` are thin layers over it.
 
-The UI has no login and only listens on localhost. It rejects requests whose
-`Host` isn't localhost, which blocks DNS rebinding. It also rejects
-cross-origin requests and any write that isn't JSON, so a web page you visit
-can't edit your memories.
+## Known gaps
 
-## Options
-
-| | |
-| --- | --- |
-| `--db PATH` / `HIVEMIND_DB` | Database file. Give agents different files to keep their memories separate. |
-| `serve --agent NAME` / `HIVEMIND_AGENT` | Name recorded on the memories this server writes. |
-| `serve --ui [--port N]` | Also serve the UI. |
-| `ui [--host H] [--port N] [--no-browser]` | Run only the UI. |
-
-## Development
-
-```powershell
-.\.venv\Scripts\pip install -e ".[dev]"
-.\.venv\Scripts\python -m pytest
-```
-
-The tests cover the store, the web API and its guards, and a real MCP session
-over stdio.
+- htmx is loaded from unpkg.com, so the UI needs internet access in the
+  browser. It should be served from `/static` instead.
+- The project selector shows only the `private` group. Group management comes
+  with the work group.
+- The UI design mock is `design/ui-mock.html`.

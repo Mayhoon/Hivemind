@@ -1,0 +1,20 @@
+{% import "_macros.html" as m with context %}
+{# hx-disinherit: htmx passes hx-select / hx-swap down to children, and the
+   rows would then swap #detail for an empty #list selection — that deleted
+   the detail pane on the first click. #}
+<div class="list" id="list" hx-get="/entries?{{ qs() }}" hx-trigger="entries-changed from:body"
+     hx-select="#list" hx-swap="outerHTML" hx-push-url="false" hx-disinherit="*">
+  {% if sections is defined %}
+    {% for s in sections %}
+      <div class="group">{% if s.key == 'attention' %}<span class="flag overdue">●</span>{% endif %}{{ s.title }} <span class="n">{{ s.total }}</span></div>
+      {% for e in s['items'] %}{{ m.row(e) }}{% endfor %}
+    {% else %}
+      <div class="empty"><b>Nothing open here yet.</b>Entries appear when agents record changes, requirements, reminders and decisions — or add one with <kbd>C</kbd>.</div>
+    {% endfor %}
+  {% else %}
+    <div class="group">{{ total }} {{ 'result' if total == 1 else 'results' }}{% if f.q %} for “{{ f.q }}”{% if match in ('any', 'substring') %} <span class="n">· {{ 'partial matches' if match == 'any' else 'substring matches' }}</span>{% endif %}{% endif %}</div>
+    {% for e in hits %}{{ m.row(e) }}{% else %}
+      <div class="empty"><b>No entries match.</b>Try fewer words, or switch Open / Closed / All.</div>
+    {% endfor %}
+  {% endif %}
+</div>

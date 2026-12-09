@@ -1,0 +1,22 @@
+{% macro status(e) -%}
+<span class="status s-{{ e.status }}"><span class="ring {{ {'active':'full','recorded':'full','in_progress':'half','done':'full','superseded':'x','rejected':'x'}.get(e.status, '') }}"></span>{{ e.status|replace('_', ' ') }}</span>
+{%- endmacro %}
+
+{% macro row(e) -%}
+<a class="row k-{{ e.kind }} {{ 'sel' if entry and entry.id == e.id }}" data-id="{{ e.id }}" aria-label="{{ e.kind }}: {{ e.title }}"
+   href="/entries/{{ e.short_id }}?{{ qs() }}"
+   hx-get="/entries/{{ e.short_id }}" hx-target="#detail" hx-push-url="/entries/{{ e.short_id }}?{{ qs() }}">
+  <div class="prio {{ e.priority }}" title="{{ e.priority }} priority"><i></i><i></i><i></i></div>
+  <span class="sid">{{ e.short_id }}</span>
+  <div class="title">
+    <span class="dot kdot" title="{{ e.kind }}"></span>
+    <span class="t">{{ e.title }}</span>
+    {% if not f.project and e.project %}<span class="proj">{{ e.project }}</span>{% elif not e.project and f.project != 'global' %}<span class="proj">global</span>{% endif %}
+    {% for fl in e.flags|default([]) %}<span class="flag {{ fl }}">{{ {'triggered':'triggered','overdue':'overdue','due_soon':'due ' ~ (e.due_at|ago),'snooze_ended':'snooze over'}[fl] }}</span>{% endfor %}
+  </div>
+  <div class="tags">{% for t in e.tags[:1] %}<span class="tag">{{ t }}</span>{% endfor %}{% if e.tags|length > 1 %}<span class="tag" title="{{ e.tags[1:]|join(', ') }}">+{{ e.tags|length - 1 }}</span>{% endif %}</div>
+  {{ status(e) }}
+  <span class="who">{{ e.author }}</span>
+  <span class="when" title="{{ e.updated_at|date }}">{{ e.updated_at|ago }}</span>
+</a>
+{%- endmacro %}

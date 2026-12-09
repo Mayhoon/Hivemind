@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}{{ entry.title ~ ' · ' if entry }}{{ f.project or 'All projects' }} · Hivemind{% endblock %}
+{% block content %}
+<section class="main">
+  <div class="top">
+    <span class="crumb">{{ 'Global' if f.project == 'global' else (f.project or 'All projects') }} / <b>Entries</b></span>
+    <div class="right">
+      <a class="btn primary" href="/entries/new?{{ qs() }}" hx-get="/entries/new?project={{ f.project if f.project != 'global' }}&kind={{ f.kind }}"
+         hx-target="#detail" hx-push-url="false" id="new-entry">+ New entry <kbd>C</kbd></a>
+    </div>
+  </div>
+
+  <form class="searchbox" id="search-form" action="/entries" method="get"
+        hx-get="/entries" hx-target="#list" hx-select="#list" hx-swap="outerHTML" hx-push-url="true"
+        hx-trigger="input changed delay:200ms from:#q, submit" hx-disinherit="*">
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="5"/><path d="M11 11l3.5 3.5"/></svg>
+    <input id="q" name="q" value="{{ f.q }}" placeholder="Search titles, bodies and tags — names, IDs, plain words" autocomplete="off">
+    {% for k in ('project', 'kind', 'tag') %}{% if f[k] %}<input type="hidden" name="{{ k }}" value="{{ f[k] }}">{% endif %}{% endfor %}
+    {% if f.state != 'open' %}<input type="hidden" name="state" value="{{ f.state }}">{% endif %}
+    <span class="meta">keyword search · semantic arrives in milestone 3</span>
+  </form>
+
+  <div class="bar">
+    {# Not "total": the list below reads that name for its own count. #}
+    {% set open_total = tab_counts.values()|sum(attribute='open') %}
+    <a class="tab {{ 'on' if not f.kind }}" href="/entries?{{ qs(kind='') }}">All <span class="n">{{ open_total }}</span></a>
+    {% for k, label in (('decision','Decisions'),('requirement','Requirements'),('reminder','Reminders'),('change','Changes')) %}
+    <a class="tab k-{{ k }} {{ 'on' if f.kind == k }}" href="/entries?{{ qs(kind=k) }}"><span class="dot kdot"></span>{{ label }} <span class="n">{{ tab_counts[k].open if k != 'change' else tab_counts[k].total }}</span></a>
+    {% endfor %}
+    <span style="flex:1"></span>
+    {% if f.tag %}<a class="chip set" href="/entries?{{ qs(tag='') }}">#{{ f.tag }} ×</a>{% endif %}
+    <span class="seg">
+      <a href="/entries?{{ qs(state='open') }}" class="{{ 'on' if f.state == 'open' }}">Open</a>
+      <a href="/entries?{{ qs(state='closed') }}" class="{{ 'on' if f.state == 'closed' }}">Closed</a>
+      <a href="/entries?{{ qs(state='all') }}" class="{{ 'on' if f.state == 'all' }}">All</a>
+    </span>
+  </div>
+
+  {% include "_list.html" %}
+</section>
+
+<aside class="detail" id="detail">
+  {% if entry %}{% include "_detail.html" %}{% else %}
+  <div class="empty-detail"><div>
+    <p style="color:var(--text-2)">Select an entry to read it.</p>
+    <p><kbd>/</kbd> search · <kbd>C</kbd> new entry · <kbd>E</kbd> edit · <kbd>Esc</kbd> close</p>
+  </div></div>
+  {% endif %}
+</aside>
+{% endblock %}

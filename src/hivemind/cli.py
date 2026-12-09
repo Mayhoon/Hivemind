@@ -1,0 +1,79 @@
+"""`hivemind serve` runs the server. The other commands manage projects and
+clients from a shell, for setting up before the web UI has those screens."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import sys
+
+
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(prog="hivemind")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("serve", help="Run the server: MCP at /mcp, web UI at /.")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=8000)
+    s.add_argument("--reload", action="store_true")
+
+    pr = sub.add_parser("project", help="Create a project.")
+    pr.add_argument("slug")
+    pr.add_argument("name", nargs="?")
+    pr.add_argument("--group", default="private")
+    pr.add_argument("--description", default="")
+    pr.add_argument("--repo-url")
+
+    c = sub.add_parser("client", help="Create a client and print its token (shown once).")
+    c.add_argument("name")
+    c.add_argument("--scopes", default="read,write")
+    c.add_argument("--default-project")
+    c.add_argument("--projects", default="", help="Comma-separated allow-list; empty = all.")
+
+    sub.add_parser("clients", help="List clients.")
+
+    args = p.parse_args(argv)
+    if args.cmd == "serve":
+        import uvicorn
+        uvicorn.run("hivemind.app:create_app", factory=True, host=args.host, port=args.port,
+                    reload=args.reload, proxy_headers=True, forwarded_allow_ips="127.0.0.1")
+        return
+    asyncio.run(_admin(args))
+
+
+async def _admin(args) -> None:
+    from . import db
+    from .config import settings
+    from .service import Caller, HivemindError, admin
+
+    settings()
+    # The command line acts with admin rights: whoever runs it can already
+    # read the database credentials.
+    root = Caller(client_id=None, name="cli", scopes=frozenset({"admin"}))  # type: ignore[arg-type]
+    try:
+        async with db.engine().begin() as conn:
+            if args.cmd == "project":
+                r = await admin.create_project(conn, root, args.slug, args.name or args.slug,
+                                               group=args.group, description=args.description,
+                                               repo_url=args.repo_url)
+                print(f"created project {r['slug']}")
+            elif args.cmd == "client":
+                r, token = await admin.create_client(
+                    conn, root, args.name, scopes=[x for x in args.scopes.split(",") if x],
+                    default_project=args.default_project,
+                    projects=[x for x in args.projects.split(",") if x])
+                print(f"created client {r['name']} ({', '.join(r['scopes'])})")
+                print(f"token (shown once): {token}")
+            elif args.cmd == "clients":
+                for r in await admin.list_clients(conn, root):
+                    state = "revoked" if r["revoked_at"] else f"last seen {r['last_seen_at'] or 'never'}"
+                    print(f"{r['name']:24} {r['token_prefix']}…  {','.join(r['scopes']):18} {state}")
+    except HivemindError as e:
+        print(f"error: {e.message}", file=sys.stderr)
+        raise SystemExit(1)
+    finally:
+        await db.dispose()
+
+
+if __name__ == "__main__":
+    main()

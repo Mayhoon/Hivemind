@@ -1,0 +1,68 @@
+{% set d = draft if draft is defined and draft else (entry or {}) %}
+{% set editing = entry is not none and entry %}
+{% set k = (entry.kind if editing else kind) or 'decision' %}
+{% macro listval(v) %}{{ v if v is string else (v or [])|join(', ') }}{% endmacro %}
+{% macro linesval(v) %}{{ v if v is string else (v or [])|join('\n') }}{% endmacro %}
+
+<div class="dhead k-{{ k }}">
+  <span class="kind"><span class="dot kdot"></span>{{ 'Edit ' ~ k if editing else 'New entry' }}</span>
+  {% if editing %}<span class="sid">{{ entry.short_id or '' }}</span>{% endif %}
+  <div class="right">
+    {% if editing %}
+    <a class="btn ghost sm" href="/entries/{{ entry.short_id or entry.id }}" hx-get="/entries/{{ entry.short_id or entry.id }}" hx-target="#detail" hx-push-url="false">Cancel</a>
+    {% else %}
+    <a class="btn ghost sm" href="/entries" hx-get="/entries" hx-target="body" id="close-detail">Cancel</a>
+    {% endif %}
+  </div>
+</div>
+<div class="dbody">
+  <form id="editor" hx-post="{{ '/entries/' ~ (entry.short_id or entry.id) if editing else '/entries' }}" hx-target="#detail">
+    {% if error %}<div class="error">{{ error }}</div>{% endif %}
+
+    {% if not editing %}
+    <div class="kindpick">
+      {% for kk, label in (('decision','Decision'),('requirement','Requirement'),('reminder','Reminder'),('change','Change')) %}
+      <label class="k-{{ kk }}"><input type="radio" name="kind" value="{{ kk }}" {{ 'checked' if kk == k }}><span class="dot kdot"></span>{{ label }}</label>
+      {% endfor %}
+    </div>
+    <div class="field"><label for="ed-project">Project</label>
+      <select id="ed-project" name="project">
+        <option value="">Global — applies to every project in the group</option>
+        {% for p in projects %}<option value="{{ p.slug }}" {{ 'selected' if p.slug == project }}>{{ p.name }} ({{ p.slug }})</option>{% endfor %}
+      </select>
+      <span class="hint">Changes and requirements need a project.</span></div>
+    {% else %}
+    <input type="hidden" name="version" value="{{ d.version }}">
+    {% endif %}
+
+    <div class="field"><label for="ed-title">Title</label>
+      <input type="text" id="ed-title" name="title" value="{{ d.title or '' }}" required maxlength="300" autofocus placeholder="One line"></div>
+
+    <div class="field">
+      <div class="tabs-edit"><button type="button" class="on" data-tab="write">Write</button><button type="button" data-tab="preview">Preview</button>
+        <span class="hint" style="margin-left:auto">Markdown</span></div>
+      <textarea class="body" name="body" id="ed-body" placeholder="Why, details, what it rules out…">{{ d.body or '' }}</textarea>
+      <div class="md" id="ed-preview" hidden style="min-height:240px;border:1px solid var(--line);border-radius:6px;padding:10px 12px"></div>
+    </div>
+
+    <div class="grid2">
+      {% if editing %}
+      <div class="field"><label>Status</label>
+        <select name="status">{% for s in STATUSES[k] %}<option value="{{ s }}" {{ 'selected' if s == d.status }}>{{ s|replace('_',' ') }}</option>{% endfor %}</select></div>
+      {% endif %}
+      <div class="field"><label>Priority</label>
+        <select name="priority">{% for p in ('low','normal','high') %}<option {{ 'selected' if p == (d.priority or 'normal') }}>{{ p }}</option>{% endfor %}</select></div>
+      <div class="field"><label>Due</label>
+        <input type="date" name="due_at" value="{{ (d.due_at or '')[:10] }}"></div>
+    </div>
+    <div class="field"><label>Tags</label>
+      <input type="text" name="tags" value="{{ listval(d.tags) }}" placeholder="auth, api"></div>
+    <div class="field"><label>Paths</label>
+      <textarea name="paths" rows="2" style="min-height:0;font-family:var(--mono);font-size:12px" placeholder="src/main/java/**/wareneingang/**">{{ linesval(d.paths) }}</textarea>
+      <span class="hint">Gitignore-style globs, one per line. Agents editing matching files are shown this entry.</span></div>
+
+    <div class="actions">
+      <button class="btn primary">{{ 'Save' if editing else 'Create' }} <kbd>Ctrl ↵</kbd></button>
+    </div>
+  </form>
+</div>

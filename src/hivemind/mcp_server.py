@@ -1,0 +1,198 @@
+"""The MCP side: tools agents use to read and write the shared memory.
+
+Milestone 1 ships the create, get, update and status tools, link_entries,
+list_projects and keyword search. get_briefing, ask and recent_commits follow
+in milestones 2 to 4, and the instructions below will name them then.
+
+Tool descriptions cost context in every agent session, so each docstring says
+when to use the tool and no more.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from typing import Annotated, Literal
+
+from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
+from fastmcp.server.dependencies import get_access_token
+from pydantic import Field
+
+from . import __version__, db
+from .auth import HivemindTokenVerifier
+from .service import Caller, HivemindError, admin, entries
+
+INSTRUCTIONS = """\
+Hivemind is the shared memory of every agent and tool working on these
+projects: code changes, requirements, reminders and decisions.
+
+- Before a task, `search` for it in the project (plain words work) to pick up
+  the rules, open requirements and reminders that apply.
+- When you finish a change, `record_change` with what changed and why, the
+  paths you touched and the commit SHAs if you pushed.
+- Record lasting choices with `record_decision`, new requirements with
+  `add_requirement`, and things someone must not forget with `add_reminder`.
+- Update an entry you wrote with `update_entry` (send the version you read).
+  On other clients' entries, use `set_status` with a note.
+- Never store secrets or credentials.
+"""
+
+Project = Annotated[str | None, Field(description="Project slug. Omit to use this client's default project.")]
+Tags = Annotated[list[str] | None, Field(description="Short topic tags.")]
+Paths = Annotated[list[str] | None, Field(description="Gitignore-style globs of the files this concerns, e.g. src/auth/**.")]
+Priority = Literal["low", "normal", "high"]
+Kind = Literal["change", "requirement", "reminder", "decision"]
+
+
+async def _caller() -> Caller:
+    tok = get_access_token()
+    if tok is None:
+        raise ToolError(json.dumps({"error": "forbidden", "message": "no valid bearer token"}))
+    async with db.engine().connect() as conn:
+        caller = await admin.caller_for_client(conn, tok.client_id)
+    if caller is None:
+        raise ToolError(json.dumps({"error": "forbidden", "message": "this token has been revoked"}))
+    return caller
+
+
+async def _run(fn, *args, **kwargs):
+    caller = await _caller()
+    try:
+        async with db.engine().begin() as conn:
+            return await fn(conn, caller, *args, **kwargs)
+    except HivemindError as e:
+        raise ToolError(json.dumps(e.to_dict(), default=str))
+
+
+def build_mcp(public_url: str | None = None) -> FastMCP:
+    mcp = FastMCP(
+        "hivemind",
+        instructions=INSTRUCTIONS,
+        version=__version__,
+        auth=HivemindTokenVerifier(base_url=public_url),
+    )
+
+    # ---- read ------------------------------------------------------------
+
+    @mcp.tool
+    async def search(
+        query: Annotated[str, Field(description="Plain words, names or IDs. Empty lists the newest entries.")] = "",
+        project: Annotated[str | None, Field(description="Project slug; includes its group's global entries.")] = None,
+        kinds: list[Kind] | None = None,
+        status: Annotated[list[str] | None, Field(description="e.g. ['open', 'in_progress'].")] = None,
+        tags: Annotated[list[str] | None, Field(description="Entries must carry all of these.")] = None,
+        paths: Annotated[list[str] | None, Field(description="Only entries whose globs match one of these files.")] = None,
+        since: Annotated[datetime | None, Field(description="Only entries updated since then.")] = None,
+        limit: Annotated[int, Field(ge=1, le=50)] = 10,
+        include_archived: bool = False,
+    ) -> dict:
+        """Find entries by keywords. Returns ranked hits with a snippet; use get_entry for the full text."""
+        return await _run(entries.search, query, project=project, kinds=kinds, status=status, tags=tags,
+                          paths=paths, since=since, limit=limit, include_archived=include_archived)
+
+    @mcp.tool
+    async def get_entry(id: Annotated[str, Field(description="Entry id or its 8-character short id.")]) -> dict:
+        """Full entry with its links, linked commits and the last 5 versions."""
+        return await _run(entries.get_entry, id)
+
+    @mcp.tool
+    async def list_projects() -> list[dict]:
+        """Projects this client may access, with counts of open items."""
+        return await _run(entries.list_projects)
+
+    # ---- write -----------------------------------------------------------
+
+    @mcp.tool
+    async def record_change(
+        title: Annotated[str, Field(description="One line: what changed.")],
+        body: Annotated[str, Field(description="Markdown: why, and anything the next agent should know.")],
+        project: Project = None,
+        paths: Paths = None,
+        commits: Annotated[list[str] | None, Field(description="SHAs of the commits, if pushed.")] = None,
+        implements: Annotated[list[str] | None, Field(description="Ids of requirements this change implements.")] = None,
+        tags: Tags = None,
+    ) -> dict:
+        """Record a code change you made, after you made it."""
+        return await _run(entries.create_entry, "change", title=title, body=body, project=project,
+                          paths=paths, commits=commits, implements=implements, tags=tags)
+
+    @mcp.tool
+    async def add_requirement(
+        title: Annotated[str, Field(description="One line: what must be true.")],
+        body: Annotated[str, Field(description="Markdown: details and acceptance criteria.")],
+        project: Project = None,
+        priority: Priority = "normal",
+        due_at: datetime | None = None,
+        paths: Paths = None,
+        tags: Tags = None,
+    ) -> dict:
+        """Record something the project must do or satisfy. Starts as open."""
+        return await _run(entries.create_entry, "requirement", title=title, body=body, project=project,
+                          priority=priority, due_at=due_at, paths=paths, tags=tags)
+
+    @mcp.tool
+    async def add_reminder(
+        title: Annotated[str, Field(description="One line: what must not be forgotten.")],
+        body: str = "",
+        project: Annotated[str | None, Field(description="Project slug. Omit for a global reminder.")] = None,
+        due_at: datetime | None = None,
+        paths: Annotated[list[str] | None, Field(description="Globs of files that should bring this up when touched.")] = None,
+        priority: Priority = "normal",
+    ) -> dict:
+        """Leave a reminder or TODO for whoever works here next, e.g. 'migrate X before touching Y'."""
+        return await _run(entries.create_entry, "reminder", title=title, body=body, project=project,
+                          due_at=due_at, paths=paths, priority=priority, use_default_project=False)
+
+    @mcp.tool
+    async def record_decision(
+        title: Annotated[str, Field(description="One line: the decision or rule.")],
+        body: Annotated[str, Field(description="Markdown: the reasoning and what it rules out.")],
+        project: Annotated[str | None, Field(description="Project slug. Omit for a global rule.")] = None,
+        supersedes: Annotated[list[str] | None, Field(description="Ids of decisions this replaces; they become superseded.")] = None,
+        paths: Paths = None,
+        tags: Tags = None,
+    ) -> dict:
+        """Record a decision or ground rule that later work must follow."""
+        return await _run(entries.create_entry, "decision", title=title, body=body, project=project,
+                          supersedes=supersedes, paths=paths, tags=tags, use_default_project=False)
+
+    @mcp.tool
+    async def update_entry(
+        id: str,
+        version: Annotated[int, Field(description="The version you read. A stale one returns version_conflict with the current entry.")],
+        title: str | None = None,
+        body: str | None = None,
+        status: str | None = None,
+        priority: Priority | None = None,
+        tags: list[str] | None = None,
+        paths: list[str] | None = None,
+        due_at: datetime | None = None,
+    ) -> dict:
+        """Edit an entry this client wrote. Omitted fields stay as they are."""
+        fields = {k: v for k, v in dict(title=title, body=body, status=status, priority=priority,
+                                        tags=tags, paths=paths, due_at=due_at).items() if v is not None}
+        return await _run(entries.update_entry, id, version, **fields)
+
+    @mcp.tool
+    async def set_status(
+        id: str,
+        status: Annotated[str, Field(description=(
+            "requirement: open, in_progress, done, rejected · reminder: open, snoozed, done · "
+            "decision: active, superseded"))],
+        note: Annotated[str | None, Field(description="Why; appended to the body with a timestamp.")] = None,
+        snoozed_until: Annotated[datetime | None, Field(description="With status snoozed: when it comes back.")] = None,
+    ) -> dict:
+        """Change the status of any entry, yours or another client's, optionally with a note."""
+        return await _run(entries.set_status, id, status, note=note, snoozed_until=snoozed_until)
+
+    @mcp.tool
+    async def link_entries(
+        from_id: str,
+        to_id: str,
+        relation: Literal["implements", "relates_to", "blocks", "supersedes"],
+    ) -> dict:
+        """Link two entries, e.g. a change that implements a requirement."""
+        return await _run(entries.link_entries, from_id, to_id, relation)
+
+    return mcp
