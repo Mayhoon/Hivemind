@@ -1,0 +1,22 @@
+{# A version against the one before it. Rendered into the history row's slot. #}
+<div class="diff">
+  {% if changes.title %}<div class="dl"><span class="k">title</span><del>{{ changes.title[0] }}</del> → <ins>{{ changes.title[1] }}</ins></div>{% endif %}
+  {% if changes.status %}<div class="dl"><span class="k">status</span><del>{{ changes.status[0]|replace('_',' ') }}</del> → <ins>{{ changes.status[1]|replace('_',' ') }}</ins></div>{% endif %}
+  {% if rows %}
+  <div class="dbox">
+    {% for op, line in rows %}
+    <div class="dr {{ op }}"><span class="m">{{ {'add':'+','del':'−','eq':' ','gap':'⋯'}[op] }}</span><span>{{ line if line else ' ' }}</span></div>
+    {% endfor %}
+  </div>
+  {% elif not changes.title and not changes.status %}
+  <div class="dl" style="color:var(--text-3)">{{ 'The first version.' if version == 1 else 'Title, body and status are unchanged; another field changed.' }}</div>
+  {% endif %}
+  {% if version != current %}
+  <form hx-post="/entries/{{ sid }}/restore" hx-target="#detail" style="margin-top:8px"
+        hx-confirm="Make version {{ version }}'s title, body and status current again? It becomes a new version; nothing is lost.">
+    <input type="hidden" name="version" value="{{ version }}">
+    <button class="btn sm">Restore v{{ version }}</button>
+    <span style="color:var(--text-3);font-size:11.5px;margin-left:6px">title, body and status; tags, paths and priority stay</span>
+  </form>
+  {% endif %}
+</div>

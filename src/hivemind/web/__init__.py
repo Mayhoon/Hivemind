@@ -8,6 +8,7 @@ so a revoked token ends its sessions.
 
 from __future__ import annotations
 
+import difflib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,10 +24,11 @@ from starlette.responses import JSONResponse, PlainTextResponse, RedirectRespons
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
+from sqlalchemy import text
 
 from .. import db, embeddings
 from ..config import Settings
-from ..service import Caller, HivemindError, admin, commits, entries
+from ..service import Caller, HivemindError, admin, commits, entries, retention
 from ..service.model import KINDS, STATUSES
 from ..snippet import agent_snippet, hook_setup
 
@@ -79,6 +81,33 @@ def _semantic_status() -> dict:
 
 def _date(iso: str | None) -> str:
     return datetime.fromisoformat(iso).strftime("%d %b %Y, %H:%M UTC") if iso else ""
+
+
+_PRIO = {"high": 0, "normal": 1, "low": 2}
+# The list's sort options. Applied to the (at most 200) hits, after search.
+SORTS = {
+    "updated": lambda e: e["updated_at"] or "",
+    "created": lambda e: e["created_at"] or "",
+    "priority": lambda e: (_PRIO.get(e["priority"], 1), e["due_at"] or "9999"),
+    "due": lambda e: (e["due_at"] is None, e["due_at"] or ""),
+}
+_DESC = {"updated", "created"}
+
+
+def _line_diff(a: str, b: str, context: int = 2) -> list[tuple[str, str]]:
+    """Line diff of two bodies as (op, line) rows, unchanged runs folded."""
+    rows: list[tuple[str, str]] = []
+    sm = difflib.SequenceMatcher(None, (a or "").splitlines(), (b or "").splitlines(), autojunk=False)
+    for group in sm.get_grouped_opcodes(context):
+        if rows:
+            rows.append(("gap", ""))
+        for op, i1, i2, j1, j2 in group:
+            if op == "equal":
+                rows += [("eq", ln) for ln in sm.a[i1:i2]]
+            else:
+                rows += [("del", ln) for ln in sm.a[i1:i2]]
+                rows += [("add", ln) for ln in sm.b[j1:j2]]
+    return rows
 
 
 # "Open" in the UI: anything still in play. Changes are always "recorded".
@@ -173,9 +202,11 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
         return {
             "project": q.get("project", ""),
             "kind": q.get("kind", "") if q.get("kind", "") in KINDS else "",
-            "state": q.get("state", "open") if q.get("state") in ("open", "closed", "all") else "open",
+            "state": q.get("state", "open") if q.get("state") in ("open", "closed", "all", "archived") else "open",
             "q": q.get("q", "").strip(),
             "tag": q.get("tag", "").strip(),
+            "path": q.get("path", "").strip(),
+            "sort": q.get("sort", "") if q.get("sort") in SORTS else "",
         }
 
     def query_string(f: dict, **over) -> str:
@@ -185,16 +216,20 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
     async def entry_list(conn, caller: Caller, f: dict) -> dict:
         project = f["project"] if f["project"] not in ("", "global") else None
         global_only = f["project"] == "global"
-        grouped = not f["q"] and not f["kind"] and not f["tag"] and f["state"] == "open"
+        grouped = not (f["q"] or f["kind"] or f["tag"] or f["path"] or f["sort"]) and f["state"] == "open"
         if grouped:
             return {"sections": await entries.board(conn, caller, project=project, global_only=global_only)}
-        status = {"open": OPEN, "closed": CLOSED, "all": None}[f["state"]]
+        status = {"open": OPEN, "closed": CLOSED, "all": None, "archived": None}[f["state"]]
         res = await entries.search(
             conn, caller, f["q"], project=project, global_only=global_only,
             kinds=[f["kind"]] if f["kind"] else None, status=status,
-            tags=[f["tag"]] if f["tag"] else None, limit=200,
+            tags=[f["tag"]] if f["tag"] else None, paths=[f["path"]] if f["path"] else None,
+            archived_only=f["state"] == "archived", limit=200,
         )
-        return {"hits": res["hits"], "total": res["total"], "match": res["match"]}
+        hits = res["hits"]
+        if f["sort"]:
+            hits = sorted(hits, key=SORTS[f["sort"]], reverse=f["sort"] in _DESC)
+        return {"hits": hits, "total": res["total"], "match": res["match"]}
 
     async def entries_page(request: Request):
         caller = await current(request)
@@ -325,10 +360,97 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
         caller = await current(request)
         if caller is None:
             return to_login(request)
+        sid = request.path_params["id"]
         async with db.engine().begin() as conn:
-            await entries.delete_entry(conn, caller, request.path_params["id"])
-        return Response(status_code=200, headers={"HX-Trigger": "entries-changed", "HX-Push-Url": "/entries"},
-                        content='<div class="empty-detail"><p>Entry deleted. It can be restored for 30 days.</p></div>')
+            try:
+                await entries.delete_entry(conn, caller, sid)
+            except HivemindError as e:
+                return PlainTextResponse(e.message, e.http_status)
+        return templates.TemplateResponse(request, "_deleted.html", {"sid": sid, "days": retention.TRASH_DAYS},
+                                          headers={"HX-Trigger": "entries-changed", "HX-Push-Url": "/entries"})
+
+    async def _detail(request: Request, caller: Caller, entry_id: str, *, changed: bool = True, **extra):
+        async with db.engine().connect() as conn:
+            entry = await entries.get_entry(conn, caller, entry_id, history=20)
+        return templates.TemplateResponse(request, "_detail.html", {"entry": entry, "caller": caller, **extra},
+                                          headers=_changed(entry["short_id"]) if changed else None)
+
+    async def entry_diff(request: Request):
+        caller = await current(request)
+        if caller is None:
+            return to_login(request)
+        version = int(request.path_params["version"])
+        async with db.engine().connect() as conn:
+            try:
+                entry = await entries.get_entry(conn, caller, request.path_params["id"], history=1000)
+            except HivemindError as e:
+                return PlainTextResponse(e.message, e.http_status)
+        by_v = {h["version"]: h for h in entry["history"]}
+        cur, prev = by_v.get(version), by_v.get(version - 1)
+        if cur is None:
+            return PlainTextResponse("no such version", 404)
+        changes, rows = {}, []
+        if prev is not None:
+            for k in ("title", "status"):
+                if prev[k] != cur[k]:
+                    changes[k] = (prev[k], cur[k])
+            if prev["body"] != cur["body"]:
+                rows = _line_diff(prev["body"], cur["body"])
+        return templates.TemplateResponse(request, "_diff.html", {
+            "changes": changes, "rows": rows, "version": version, "current": entry["version"],
+            "sid": entry["short_id"]})
+
+    async def entry_restore_version(request: Request):
+        caller = await current(request)
+        if caller is None:
+            return to_login(request)
+        form = await request.form()
+        async with db.engine().begin() as conn:
+            try:
+                await entries.restore_version(conn, caller, request.path_params["id"], int(form.get("version", 0)))
+            except (HivemindError, ValueError) as e:
+                return PlainTextResponse(getattr(e, "message", str(e)), getattr(e, "http_status", 400))
+        return await _detail(request, caller, request.path_params["id"])
+
+    async def entry_link(request: Request):
+        caller = await current(request)
+        if caller is None:
+            return to_login(request)
+        form = await request.form()
+        sid = request.path_params["id"]
+        try:
+            async with db.engine().begin() as conn:
+                await entries.link_entries(conn, caller, sid, str(form.get("target", "")).strip(),
+                                           str(form.get("relation", "relates_to")))
+        except HivemindError as e:
+            # Shown in the pane: htmx drops 4xx responses silently.
+            return await _detail(request, caller, sid, changed=False, link_error=e.message)
+        return await _detail(request, caller, sid)
+
+    async def entry_unarchive(request: Request):
+        caller = await current(request)
+        if caller is None:
+            return to_login(request)
+        async with db.engine().begin() as conn:
+            try:
+                await retention.restore_archived(conn, caller, request.path_params["id"])
+            except HivemindError as e:
+                return PlainTextResponse(e.message, e.http_status)
+        return await _detail(request, caller, request.path_params["id"])
+
+    async def trash_restore(request: Request):
+        caller = await current(request)
+        if caller is None:
+            return to_login(request)
+        async with db.engine().begin() as conn:
+            try:
+                sid = await retention.restore_deleted(conn, caller, request.path_params["id"])
+            except HivemindError as e:
+                return PlainTextResponse(e.message, e.http_status)
+        if is_htmx(request) and request.headers.get("hx-target") == "detail":
+            return await _detail(request, caller, sid)
+        back = request.query_params.get("back") or "/entries"
+        return RedirectResponse(back if back.startswith("/") and not back.startswith("//") else "/entries", 303)
 
     # ---- clients and projects -------------------------------------------
 
@@ -375,6 +497,110 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
             except HivemindError as e:
                 return PlainTextResponse(e.message, e.http_status)
         return RedirectResponse(f"/entries?project={p['slug']}", 303)
+
+    async def project_settings(request: Request):
+        caller = await current(request)
+        if caller is None:
+            return to_login(request)
+        slug = request.path_params["slug"]
+        notice = error = None
+        async with db.engine().begin() as conn:
+            if request.method == "POST":
+                form = await request.form()
+                try:
+                    await admin.update_project(conn, caller, slug, name=str(form.get("name", "")),
+                                               description=str(form.get("description", "")))
+                    notice = "Saved."
+                except HivemindError as e:
+                    error = e.message
+            ctx = await page_context(conn, caller, request)
+            proj = next((p for p in ctx["projects"] if p["slug"] == slug), None)
+            if proj is None:
+                return PlainTextResponse(f"no project '{slug}'", 404)
+            sem = embeddings.current()
+            last = (await conn.execute(text("""
+                SELECT count(*) AS n, max(reported_at) AS last, count(DISTINCT repo) AS repos
+                  FROM commits c JOIN projects p ON p.id = c.project_id WHERE p.slug = :s
+            """), {"s": slug})).mappings().first()
+            ctx.update(
+                active="settings", project=slug, proj=proj, notice=notice, error=error,
+                snippet=agent_snippet(slug), hook_setup=hook_setup(settings.public_url, slug),
+                commit_stats=dict(last), trash=await retention.trash(conn, caller, slug),
+                pending=await embeddings.pending_count(conn, sem.model) if sem else None,
+                archive_days=retention.archive_after_days(), trash_days=retention.TRASH_DAYS,
+                embed=sem,
+            )
+        return templates.TemplateResponse(request, "settings.html", ctx)
+
+    async def overview(request: Request):
+        caller = await current(request)
+        if caller is None:
+            return to_login(request)
+        project = request.query_params.get("project", "")
+        async with db.engine().connect() as conn:
+            ctx = await page_context(conn, caller, request)
+            rows = await entries.summary(conn, caller)
+            try:
+                board = await entries.board(conn, caller, project=project if project not in ("", "global") else None,
+                                            global_only=project == "global", per_section=8)
+            except HivemindError as e:
+                return PlainTextResponse(e.message, e.http_status)
+        if project:
+            rows = [r for r in rows if (r["slug"] or "global") == project]
+        keys = ("requirements", "requirements_high", "reminders", "overdue", "due_soon", "triggered",
+                "decisions", "changes_week")
+        totals = {k: sum(r[k] for r in rows) for k in keys}
+        # The list rows (_macros.row) read f, entry and qs, as on the entries page.
+        ctx.update(f={"project": project}, entry=None, qs=lambda **o: urlencode({"project": project} if project else {}))
+        ctx.update(active="overview", rows=rows, totals=totals,
+                   sections={s["key"]: s for s in board}, error=request.query_params.get("error"))
+        return templates.TemplateResponse(request, "overview.html", ctx)
+
+    async def quick_add(request: Request):
+        caller = await current(request)
+        if caller is None:
+            return to_login(request)
+        form = await request.form()
+        project = str(form.get("project", "")) or None
+        async with db.engine().begin() as conn:
+            try:
+                e = await entries.create_entry(
+                    conn, caller, str(form.get("kind", "")), project=project, use_default_project=False,
+                    title=str(form.get("title", "")), body=str(form.get("body", "")),
+                    priority=str(form.get("priority", "normal")), due_at=str(form.get("due_at", "")) or None)
+            except HivemindError as err:
+                back = urlencode({"project": form.get("back_project", ""), "error": err.message})
+                return RedirectResponse(f"/overview?{back}", 303)
+        return RedirectResponse(f"/entries/{e['short_id']}?project={project or 'global'}", 303)
+
+    async def commit_suggestion(request: Request):
+        """Approve or dismiss a rule-4 suggestion from the Commits screen."""
+        caller = await current(request)
+        if caller is None:
+            return to_login(request)
+        form = await request.form()
+        entry_id, sha = str(form.get("entry", "")), str(form.get("sha", ""))
+        async with db.engine().begin() as conn:
+            try:
+                if request.path_params["action"] == "link":
+                    await commits.link_commit(conn, caller, entry_id, sha)
+                else:
+                    await commits.dismiss_suggestion(conn, caller, entry_id, sha)
+            except HivemindError as e:
+                return PlainTextResponse(e.message, e.http_status)
+        return RedirectResponse(f"/commits?{urlencode({'project': form.get('project', '')})}", 303)
+
+    async def entry_dismiss_commit(request: Request):
+        caller = await current(request)
+        if caller is None:
+            return to_login(request)
+        form = await request.form()
+        async with db.engine().begin() as conn:
+            try:
+                await commits.dismiss_suggestion(conn, caller, request.path_params["id"], str(form.get("sha", "")))
+            except HivemindError as e:
+                return PlainTextResponse(e.message, e.http_status)
+        return await _detail(request, caller, request.path_params["id"], changed=False)
 
     # ---- commits ---------------------------------------------------------
 
@@ -433,7 +659,12 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
                     unlinked_only=request.query_params.get("unlinked") == "1") if project else []
             except HivemindError as e:
                 return PlainTextResponse(e.message, e.http_status)
-        ctx.update(commits=rows, unlinked=request.query_params.get("unlinked") == "1", active="commits")
+            try:
+                sugg = await commits.open_suggestions(conn, caller, project) if project else []
+            except HivemindError:
+                sugg = []
+        ctx.update(commits=rows, unlinked=request.query_params.get("unlinked") == "1", active="commits",
+                   suggestions=sugg)
         return templates.TemplateResponse(request, "commits.html", ctx)
 
     async def entry_link_commit(request: Request):
@@ -457,7 +688,7 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
         return Response(str(_markdown(body)), media_type="text/html")
 
     async def home(request: Request):
-        return RedirectResponse("/entries", 303)
+        return RedirectResponse("/overview", 303)
 
     async def health(request: Request):
         return PlainTextResponse("ok")
@@ -485,6 +716,16 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
             Route("/hooks/pre-push", hook_script),
             Route("/commits", commits_page),
             Route("/entries/{id}/commits", entry_link_commit, methods=["POST"]),
+            Route("/entries/{id}/commits/dismiss", entry_dismiss_commit, methods=["POST"]),
+            Route("/entries/{id}/diff/{version:int}", entry_diff),
+            Route("/entries/{id}/restore", entry_restore_version, methods=["POST"]),
+            Route("/entries/{id}/links", entry_link, methods=["POST"]),
+            Route("/entries/{id}/unarchive", entry_unarchive, methods=["POST"]),
+            Route("/trash/{id}/restore", trash_restore, methods=["POST"]),
+            Route("/overview", overview),
+            Route("/overview/add", quick_add, methods=["POST"]),
+            Route("/projects/{slug}/settings", project_settings, methods=["GET", "POST"]),
+            Route("/commits/{action:str}", commit_suggestion, methods=["POST"]),
             Mount("/static", StaticFiles(directory=HERE / "static"), name="static"),
         ],
         middleware=[

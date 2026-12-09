@@ -87,6 +87,20 @@ async def create_project(conn: AsyncConnection, caller: Caller, slug: str, name:
 
 # ---- clients and tokens ----------------------------------------------------
 
+async def update_project(conn: AsyncConnection, caller: Caller, slug: str, *, name: str,
+                         description: str = "") -> dict:
+    """Name and description only: the slug is what agents and hooks pass,
+    so it never changes."""
+    if not caller.is_admin:
+        raise Forbidden("projects are managed in the web UI")
+    row = (await conn.execute(text("""
+        UPDATE projects SET name = :n, description = :d WHERE slug = :s RETURNING id, slug, name, description
+    """), {"s": slug, "n": (name or "").strip() or slug, "d": (description or "").strip()})).mappings().first()
+    if row is None:
+        raise NotFound(f"no project '{slug}'")
+    return dict(row)
+
+
 async def create_client(conn: AsyncConnection, caller: Caller | None, name: str, *,
                         scopes=("read", "write"), default_project: str | None = None,
                         projects=(), groups=(), token: str | None = None) -> tuple[dict, str]:

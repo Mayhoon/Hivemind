@@ -13,10 +13,34 @@ from starlette.routing import Mount
 from . import db, embeddings
 from .config import settings
 from .mcp_server import build_mcp
-from .service import admin
+from .service import admin, retention
 from .web import build_web
 
 log = logging.getLogger("hivemind")
+
+
+MAINTENANCE_EVERY = 6 * 3600
+
+
+async def _maintenance(stop: asyncio.Event) -> None:
+    """Empties the 30-day trash and archives old entries (service.retention).
+    Every six hours rather than nightly: a home PC is not always on at night,
+    and both steps are idempotent."""
+    wait = 60.0
+    while not stop.is_set():
+        try:
+            await asyncio.wait_for(stop.wait(), wait)
+            return
+        except TimeoutError:
+            pass
+        wait = MAINTENANCE_EVERY
+        try:
+            async with db.engine().begin() as conn:
+                done = await retention.run_maintenance(conn)
+            if any(done.values()):
+                log.warning("maintenance: purged %(purged)s deleted, archived %(archived)s", done)
+        except Exception:
+            log.exception("maintenance failed; retrying in six hours")
 
 
 def create_app() -> Starlette:
@@ -42,6 +66,7 @@ def create_app() -> Starlette:
         # Embedding never blocks a request: the worker runs beside the app,
         # and search goes keyword-only whenever it reports the model down.
         worker = asyncio.create_task(embeddings.run_worker(db.engine(), sem, stop)) if sem else None
+        upkeep = asyncio.create_task(_maintenance(stop))
         try:
             async with mcp_app.lifespan(app):
                 yield
@@ -50,6 +75,7 @@ def create_app() -> Starlette:
             if worker:
                 await asyncio.wait({worker}, timeout=10)
                 worker.cancel()
+            upkeep.cancel()
             if sem:
                 await sem.provider.aclose()
             await db.dispose()

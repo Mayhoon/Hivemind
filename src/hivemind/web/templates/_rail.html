@@ -9,27 +9,28 @@
     Search<kbd>/</kbd>
   </a>
   <nav class="nav">
-    <a class="off" title="Milestone 5"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>Overview<span class="soon">soon</span></a>
-    <a href="/entries" class="{{ 'on' if active == 'entries' and not project }}"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4h10M3 8h10M3 12h6"/></svg>Entries</a>
+    <a href="/overview{{ '?project=' ~ project if project }}" class="{{ 'on' if active == 'overview' }}"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>Overview</a>
+    <a href="/entries{{ '?project=' ~ project if project }}" class="{{ 'on' if active == 'entries' }}"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4h10M3 8h10M3 12h6"/></svg>Entries</a>
     <a href="/commits{{ '?project=' ~ project if project and project != 'global' }}" class="{{ 'on' if active == 'commits' }}"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2.5"/><path d="M8 1v4.5M8 10.5V15"/></svg>Commits</a>
   </nav>
 
   <div class="sec">Projects <button type="button" title="New project" onclick="document.getElementById('new-project').showModal()">+</button></div>
   <nav class="nav">
     {% for p in projects %}
-    <a href="/{{ 'commits' if active == 'commits' else 'entries' }}?project={{ p.slug }}" class="{{ 'on' if project == p.slug }}" title="{{ p.name }}">
+    <a href="/{{ active if active in ('commits', 'overview') else ('projects/' ~ p.slug ~ '/' if active == 'settings' else '') ~ ('settings' if active == 'settings' else 'entries') }}{{ '' if active == 'settings' else '?project=' ~ p.slug }}" class="{{ 'on' if project == p.slug }}" title="{{ p.name }}">
       <span class="dot" style="background:{{ p.slug|hue }}"></span>{{ p.slug }}
       <span class="n">{{ p.open_requirements + p.open_reminders + p.active_decisions }}</span></a>
     {% else %}
     <a class="off">No projects yet</a>
     {% endfor %}
-    <a href="/entries?project=global" class="{{ 'on' if project == 'global' }}"><span class="dot" style="background:var(--text-3)"></span>Global</a>
+    <a href="/{{ 'overview' if active == 'overview' else 'entries' }}?project=global" class="{{ 'on' if project == 'global' }}"><span class="dot" style="background:var(--text-3)"></span>Global</a>
   </nav>
 
   <div class="sec">Admin</div>
   <nav class="nav">
     <a href="/clients" class="{{ 'on' if active == 'clients' }}"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="5.5" cy="8" r="3"/><path d="M8.5 8H15M12.5 8v2.5"/></svg>Clients &amp; tokens</a>
-    <a class="off" title="Milestone 5"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></svg>Project settings<span class="soon">soon</span></a>
+    {% set settings_slug = project if project and project != 'global' else (projects[0].slug if projects else '') %}
+    <a {% if settings_slug %}href="/projects/{{ settings_slug }}/settings"{% endif %} class="{{ 'on' if active == 'settings' }}{{ 'off' if not settings_slug }}" title="Name, commit hook, agent snippet, search, trash"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></svg>Project settings</a>
   </nav>
 
   {% set sem = semantic_status() %}

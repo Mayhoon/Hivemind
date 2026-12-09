@@ -6,7 +6,7 @@ Agents connect over HTTP with their own token; people browse and edit the
 same memory in a web UI.
 
 The design is in the spec (v0.1, 9 Dec 2026). This repository is at
-**milestone 4 of 6**.
+**milestone 5 of 6**.
 
 | Milestone | State |
 |---|---|
@@ -14,7 +14,7 @@ The design is in the spec (v0.1, 9 Dec 2026). This repository is at
 | 2. Briefing: `get_briefing`, due and snooze logic, path globs, briefing resource | **done** |
 | 3. Semantic search: embedding providers and worker, HNSW, RRF merge, `ask` | **done**; not yet run against the real model |
 | 4. Commits: reported by a pre-push hook, the four linking rules, commit triggers, `recent_commits` | **done** (rewritten: no server-side repository) |
-| 5. Web UI: overview, settings, history diff and restore | next; Entries, Commits and Clients screens exist |
+| 5. Web UI: the six screens, history diff and restore, trash, archive | **done** |
 | 6. Hardening: testcontainers suite, nightly backup, client setup docs | |
 
 ## Run it
@@ -122,6 +122,33 @@ What it misses: commits that never pass through a hook, such as merges in the
 GitHub web UI or commits made in CI. Path reminders still reach agents through
 their briefings.
 
+## Web UI
+
+Sign in at `/login` with an admin-scoped token. The six screens:
+
+| Screen | What it does |
+|---|---|
+| Overview | Open requirements, due and triggered work, active decisions, recent changes, a per-project table, and a quick-add form |
+| Entries | Filter by kind, state, tag and path (a file path or glob); sort by update, creation, priority or due date; hybrid search |
+| Entry detail | Edit with preview, status, links by short id, commits and suggested commits; click a history row for its diff and *Restore* |
+| Commits | Pushed commits per project, and suggested links to approve or dismiss |
+| Clients & tokens | Create (shown once), scopes, default project, revoke, last use |
+| Project settings | Name and description, commit hook setup, agent snippet, search status, retention, trash |
+
+Restoring a version makes its title, body and status current again as a new
+version, so nothing is lost; the history stores only those three fields, so
+priority, tags and paths stay as they are.
+
+Deleting is web-only and soft: a deleted entry is gone everywhere for 30 days,
+can be undone right away or restored from the project's trash, and is then
+removed for good with its links and history.
+
+Every six hours the server archives changes older than `ARCHIVE_AFTER_DAYS`
+(180) unless they link to something still open, and closed requirements,
+reminders and decisions untouched that long. Archived entries leave briefings
+and default search; `ask` still finds them, and *Entries › Archived* restores
+them for another period.
+
 ## The briefing
 
 `get_briefing(project, paths?, task?, since_days = 7)` returns plain text in
@@ -224,6 +251,9 @@ rule; `mcp_server.py` and `web/` are thin layers over it.
 - The project selector shows only the `private` group. Group management comes
   with the work group.
 - The UI design mock is `design/ui-mock.html`.
+- Deleting entries happens from the entry's detail pane, while the trash
+  lives in Project settings; the spec puts deleting there too. Global entries
+  have no project, so their trash is not shown yet.
 - Semantic search has not yet run against the real Qwen3 model. The two
   similarity thresholds (`EMBED_MIN_SIMILARITY`, `EMBED_SEARCH_FLOOR`) are
   guesses until it has.

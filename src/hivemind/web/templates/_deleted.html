@@ -1,0 +1,7 @@
+<div class="empty-detail"><div>
+  <p>Entry <span class="sid">{{ sid }}</span> deleted.</p>
+  <p style="font-size:12px">It is kept in the trash for {{ days }} days, then removed for good.</p>
+  <form hx-post="/trash/{{ sid }}/restore" hx-target="#detail" style="margin-top:10px">
+    <button class="btn sm">Undo</button>
+  </form>
+</div></div>

@@ -63,17 +63,17 @@ def entry_dict(row, full: bool = True) -> dict[str, Any]:
         "tags": list(row["tags"]),
         "author": row["author"],
         "updated_at": _iso(row["updated_at"]),
+        "created_at": _iso(row["created_at"]),
+        "due_at": _iso(row["due_at"]),
         "version": row["version"],
     }
     if full:
         d.update(
             body=row["body"],
             paths=list(row["paths"]),
-            due_at=_iso(row["due_at"]),
             snoozed_until=_iso(row["snoozed_until"]),
             triggered_at=_iso(row["triggered_at"]),
             archived_at=_iso(row["archived_at"]),
-            created_at=_iso(row["created_at"]),
         )
     return d
 
@@ -286,7 +286,7 @@ class Retrieval:
 
 
 async def _filters(conn, caller: Caller, *, project=None, kinds=None, status=None, tags=None, since=None,
-                   include_archived=False, global_only=False) -> tuple[list[str], dict]:
+                   include_archived=False, global_only=False, archived_only=False) -> tuple[list[str], dict]:
     params: dict = {}
     where = _visibility(caller, params)
     if global_only:
@@ -308,7 +308,9 @@ async def _filters(conn, caller: Caller, *, project=None, kinds=None, status=Non
     if since is not None:
         params["since"] = to_utc(since)
         where.append("e.updated_at >= :since")
-    if not include_archived:
+    if archived_only:
+        where.append("e.archived_at IS NOT NULL")
+    elif not include_archived:
         where.append("e.archived_at IS NULL")
     return where, params
 
@@ -420,6 +422,7 @@ async def search(
     offset: int = 0,
     include_archived: bool = False,
     global_only: bool = False,
+    archived_only: bool = False,
 ) -> dict:
     """Hybrid search (keyword plus vector, merged by RRF); keyword only, with
     semantic: false, while no embedding model is available. `match` says what
@@ -428,7 +431,8 @@ async def search(
     caller.require("read")
     limit = max(1, min(int(limit), 200))
     where, params = await _filters(conn, caller, project=project, kinds=kinds, status=status, tags=tags,
-                                   since=since, include_archived=include_archived, global_only=global_only)
+                                   since=since, include_archived=include_archived, global_only=global_only,
+                                   archived_only=archived_only)
     path_list = clean_paths(paths)
     # Glob matching happens in Python, so over-fetch when it will filter.
     fetch = 500 if path_list else max(SIDE_TOP, limit + offset)
@@ -595,6 +599,33 @@ async def update_entry(conn: AsyncConnection, caller: Caller, entry_id: str, ver
     return await get_entry(conn, caller, str(row["id"]))
 
 
+async def restore_version(conn: AsyncConnection, caller: Caller, entry_id: str, version: int) -> dict:
+    """Undo: make an earlier version's title, body and status current again,
+    as a new version, so the history keeps both. History stores those three
+    fields only (spec, Data model); priority, tags and paths stay as they are.
+    Same edit rights as update_entry."""
+    caller.require("write")
+    row = await _load(conn, caller, entry_id, for_update=True)
+    if row["created_by"] != caller.client_id and not caller.is_admin:
+        raise Forbidden(f"entry {short_id(row['id'])} was written by {row['author']}; only its author or an admin restores it")
+    old = (await conn.execute(text(
+        "SELECT title, body, status FROM entry_history WHERE entry_id = :i AND version = :v"),
+        {"i": row["id"], "v": int(version)})).mappings().first()
+    if old is None:
+        raise NotFound(f"entry {short_id(row['id'])} has no version {version}")
+    status = old["status"]
+    sets = ["title = :title", "body = :body", "status = :status"]
+    params = {"i": row["id"], "v": row["version"], "title": old["title"], "body": old["body"], "status": status}
+    if row["kind"] == "reminder":
+        # A snooze is a date; an old one has usually passed. Restore it as open.
+        if status == "snoozed" and not (row["snoozed_until"] and row["snoozed_until"] > datetime.now(timezone.utc)):
+            params["status"] = "open"
+        if params["status"] != "snoozed":
+            sets.append("snoozed_until = NULL")
+    await _bump(conn, caller, row, sets, params)
+    return await get_entry(conn, caller, str(row["id"]))
+
+
 async def _bump(conn, caller: Caller, row, sets: list[str], params: dict) -> None:
     # Any edit or status change counts as seeing a commit trigger, so it
     # leaves the top of the briefing once someone has acted on it.
@@ -744,6 +775,35 @@ async def board(conn: AsyncConnection, caller: Caller, *, project: str | None = 
         if items:
             out.append({"key": key, "title": titles[key], "total": len(items), "items": items[:per_section]})
     return out
+
+
+async def summary(conn: AsyncConnection, caller: Caller) -> list[dict]:
+    """The overview's numbers, one row per project plus one for global
+    entries (slug None): what is open, what is due or triggered, and how
+    much changed this week."""
+    caller.require("read")
+    params: dict = {"soon": DUE_SOON_DAYS}
+    vis = " AND ".join(_visibility(caller, params))
+    rows = (await conn.execute(text(f"""
+        SELECT p.slug, p.name,
+               count(*) FILTER (WHERE e.kind = 'requirement' AND e.status IN ('open', 'in_progress')) AS requirements,
+               count(*) FILTER (WHERE e.kind = 'requirement' AND e.status IN ('open', 'in_progress')
+                                  AND e.priority = 'high') AS requirements_high,
+               count(*) FILTER (WHERE e.kind = 'reminder' AND e.status IN ('open', 'snoozed')) AS reminders,
+               count(*) FILTER (WHERE e.status IN ('open', 'in_progress') AND e.due_at < now()) AS overdue,
+               count(*) FILTER (WHERE e.status IN ('open', 'in_progress', 'snoozed')
+                                  AND e.due_at BETWEEN now() AND now() + make_interval(days => :soon)) AS due_soon,
+               count(*) FILTER (WHERE e.triggered_at IS NOT NULL
+                                  AND e.status IN ('open', 'in_progress', 'snoozed')) AS triggered,
+               count(*) FILTER (WHERE e.kind = 'decision' AND e.status = 'active') AS decisions,
+               count(*) FILTER (WHERE e.kind = 'change' AND e.created_at > now() - interval '7 days') AS changes_week,
+               max(e.updated_at) AS last_activity
+          FROM entries e LEFT JOIN projects p ON p.id = e.project_id
+         WHERE {vis} AND e.archived_at IS NULL
+         GROUP BY p.slug, p.name
+         ORDER BY p.slug NULLS LAST
+    """), params)).mappings().all()
+    return [{**dict(r), "last_activity": _iso(r["last_activity"])} for r in rows]
 
 
 async def counts(conn: AsyncConnection, caller: Caller, project: str | None = None) -> dict:

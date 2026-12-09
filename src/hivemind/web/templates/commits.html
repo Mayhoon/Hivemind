@@ -15,6 +15,26 @@
   </div>
   <div class="page" style="max-width:none">
     <p class="sub">Pushed commits, as the pre-push hook reported them. Hivemind keeps no copy of any repository.</p>
+    {% if suggestions %}
+    <div class="h">Suggested links <span style="font-weight:400">· change entries without a commit, and pushed commits from within two hours that touch their paths</span></div>
+    <div class="sugg">
+      {% for s in suggestions %}
+      <div class="sg">
+        <a class="sgt k-change" href="/entries/{{ s.entry.id }}?project={{ project }}"><span class="dot kdot"></span><span class="sid">{{ s.entry.id }}</span>{{ s.entry.title }}<span class="when">{{ s.entry.author }} · {{ s.entry.created_at|ago }} ago</span></a>
+        {% for c in s.commits %}
+        <form class="crow sgc" method="post" hx-boost="false">
+          <input type="hidden" name="entry" value="{{ s.entry.id }}"><input type="hidden" name="sha" value="{{ c.full_sha }}"><input type="hidden" name="project" value="{{ project }}">
+          <span class="sha">{{ c.sha[:8] }}</span>
+          <span class="s">{{ c.subject }}</span>
+          <span class="right" style="gap:6px"><button class="btn sm" formaction="/commits/link">Link</button><button class="btn ghost sm" formaction="/commits/dismiss">Dismiss</button></span>
+          <span class="files">{{ c.matching_files|join('  ') }}</span>
+        </form>
+        {% endfor %}
+      </div>
+      {% endfor %}
+    </div>
+    <div class="h">All commits</div>
+    {% endif %}
     {% if commits %}
     <div class="clist">
       {% for c in commits %}

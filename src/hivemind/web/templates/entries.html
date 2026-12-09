@@ -19,7 +19,7 @@
         hx-trigger="input changed delay:200ms from:#q, submit" hx-disinherit="*">
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="5"/><path d="M11 11l3.5 3.5"/></svg>
     <input id="q" name="q" value="{{ f.q }}" placeholder="Search titles, bodies and tags — names, IDs, plain words" autocomplete="off">
-    {% for k in ('project', 'kind', 'tag') %}{% if f[k] %}<input type="hidden" name="{{ k }}" value="{{ f[k] }}">{% endif %}{% endfor %}
+    {% for k in ('project', 'kind', 'tag', 'path', 'sort') %}{% if f[k] %}<input type="hidden" name="{{ k }}" value="{{ f[k] }}">{% endif %}{% endfor %}
     {% if f.state != 'open' %}<input type="hidden" name="state" value="{{ f.state }}">{% endif %}
     {% set sem = semantic_status() %}<span class="meta" title="{{ sem.title }}">{{ 'keyword and meaning' if sem.state == 'ok' else 'keywords only' }}</span>
   </form>
@@ -33,10 +33,19 @@
     {% endfor %}
     <span style="flex:1"></span>
     {% if f.tag %}<a class="chip set" href="/entries?{{ qs(tag='') }}">#{{ f.tag }} ×</a>{% endif %}
+    <form class="filters" action="/entries" method="get" hx-boost="true">
+      {% for k in ('project', 'kind', 'tag', 'q', 'state') %}{% if f[k] %}<input type="hidden" name="{{ k }}" value="{{ f[k] }}">{% endif %}{% endfor %}
+      <input name="path" value="{{ f.path }}" placeholder="path or glob" title="Entries watching this file, e.g. src/stock/Writer.java" class="pathf">
+      <select name="sort" onchange="this.form.requestSubmit()" title="Order">
+        {% for v, label in (('', 'Grouped' if not f.q else 'Relevance'), ('updated', 'Updated'), ('created', 'Created'), ('priority', 'Priority'), ('due', 'Due date')) %}
+        <option value="{{ v }}" {{ 'selected' if f.sort == v }}>{{ label }}</option>{% endfor %}
+      </select>
+    </form>
     <span class="seg">
       <a href="/entries?{{ qs(state='open') }}" class="{{ 'on' if f.state == 'open' }}">Open</a>
       <a href="/entries?{{ qs(state='closed') }}" class="{{ 'on' if f.state == 'closed' }}">Closed</a>
       <a href="/entries?{{ qs(state='all') }}" class="{{ 'on' if f.state == 'all' }}">All</a>
+      <a href="/entries?{{ qs(state='archived') }}" class="{{ 'on' if f.state == 'archived' }}" title="Out of briefings and default search; ask still finds them">Archived</a>
     </span>
   </div>
 

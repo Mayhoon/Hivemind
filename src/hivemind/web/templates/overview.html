@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% set active = 'overview' %}
+{% block title %}Overview · {{ project or 'All projects' }} · Hivemind{% endblock %}
+{% block appclass %}two{% endblock %}
+{% block content %}
+<section class="main">
+  <div class="top">
+    <span class="crumb">{{ 'Global' if project == 'global' else (project or 'All projects') }} / <b>Overview</b></span>
+    <div class="right">
+      {% if project and project != 'global' %}<a class="btn ghost" href="/projects/{{ project }}/settings">Project settings</a>{% endif %}
+      <a class="btn" href="/entries{{ '?project=' ~ project if project }}">All entries</a>
+    </div>
+  </div>
+  <div class="page ov">
+    <div class="stats">
+      <a class="stat k-requirement" href="/entries?{{ 'project=' ~ project ~ '&' if project }}kind=requirement"><span class="v">{{ totals.requirements }}</span><span class="l"><span class="dot kdot"></span>Open requirements</span>
+        {% if totals.requirements_high %}<span class="x">{{ totals.requirements_high }} high priority</span>{% endif %}</a>
+      <a class="stat k-reminder {{ 'hot' if totals.overdue }}" href="/entries?{{ 'project=' ~ project ~ '&' if project }}sort=due"><span class="v">{{ totals.overdue + totals.due_soon }}</span><span class="l"><span class="dot kdot"></span>Due or overdue</span>
+        <span class="x">{{ totals.overdue }} overdue · {{ totals.due_soon }} in 3 days</span></a>
+      <a class="stat {{ 'hot' if totals.triggered }}" href="#attention"><span class="v">{{ totals.triggered }}</span><span class="l"><span class="dot" style="background:var(--accent)"></span>Triggered by commits</span>
+        <span class="x">a pushed commit touched their files</span></a>
+      <a class="stat k-decision" href="/entries?{{ 'project=' ~ project ~ '&' if project }}kind=decision"><span class="v">{{ totals.decisions }}</span><span class="l"><span class="dot kdot"></span>Active decisions</span>
+        <span class="x">{{ totals.changes_week }} change{{ 's' if totals.changes_week != 1 }} this week</span></a>
+    </div>
+
+    <div class="ovgrid">
+      <div>
+        {% set att = sections.get('attention') %}
+        <div class="h" id="attention">Needs attention</div>
+        {% if att %}
+          <div class="mini">{% for e in att['items'] %}{{ m.row(e) }}{% endfor %}</div>
+        {% else %}<p class="quiet">Nothing overdue, due soon or triggered.</p>{% endif %}
+
+        {% set ch = sections.get('changes') %}
+        <div class="h">Recent changes</div>
+        {% if ch %}
+          <div class="mini">{% for e in ch['items'] %}{{ m.row(e) }}{% endfor %}</div>
+        {% else %}<p class="quiet">No changes recorded in the last two weeks.</p>{% endif %}
+
+        {% if not project and rows|length > 1 %}
+        <div class="h">Projects</div>
+        <table class="t">
+          <thead><tr><th>Project</th><th>Requirements</th><th>Reminders</th><th>Due</th><th>Triggered</th><th>Decisions</th><th>Last activity</th></tr></thead>
+          <tbody>
+          {% for r in rows %}
+            <tr><td><a href="/overview?project={{ r.slug or 'global' }}"><span class="dot" style="background:{{ r.slug|hue if r.slug else 'var(--text-3)' }};margin-right:7px"></span>{{ r.slug or 'Global' }}</a></td>
+              <td>{{ r.requirements }}</td><td>{{ r.reminders }}</td>
+              <td>{% if r.overdue %}<span class="flag overdue">{{ r.overdue }} overdue</span>{% endif %}{{ r.due_soon or ('' if r.overdue else '—') }}</td>
+              <td>{% if r.triggered %}<span class="flag triggered">{{ r.triggered }}</span>{% else %}—{% endif %}</td>
+              <td>{{ r.decisions }}</td>
+              <td class="when" style="text-align:left">{{ (r.last_activity|ago ~ ' ago') if r.last_activity else '—' }}</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        {% endif %}
+      </div>
+
+      <aside>
+        <div class="h">Quick add</div>
+        <form class="card qa" method="post" action="/overview/add" hx-boost="false">
+          {% if error %}<div class="error">{{ error }}</div>{% endif %}
+          <input type="hidden" name="back_project" value="{{ project }}">
+          <div class="seg kinds">
+            {% for k, label in (('reminder','Reminder'),('requirement','Requirement'),('decision','Decision'),('change','Change')) %}
+            <label class="k-{{ k }}"><input type="radio" name="kind" value="{{ k }}" {{ 'checked' if loop.first }}><span class="dot kdot"></span>{{ label }}</label>
+            {% endfor %}
+          </div>
+          <div class="field"><input name="title" required placeholder="Title" autocomplete="off"></div>
+          <div class="field"><textarea name="body" rows="3" placeholder="Details (optional, Markdown)"></textarea></div>
+          <div class="grid2">
+            <div class="field"><label>Project</label>
+              <select name="project">
+                <option value="" {{ 'selected' if project in ('', 'global') }}>Global</option>
+                {% for p in projects %}<option value="{{ p.slug }}" {{ 'selected' if p.slug == project }}>{{ p.slug }}</option>{% endfor %}
+              </select></div>
+            <div class="field"><label>Priority</label>
+              <select name="priority"><option value="low">Low</option><option value="normal" selected>Normal</option><option value="high">High</option></select></div>
+          </div>
+          <div class="field"><label>Due (reminders and requirements)</label><input type="date" name="due_at"></div>
+          <div class="actions"><span style="flex:1"></span><button class="btn primary">Add</button></div>
+        </form>
+      </aside>
+    </div>
+  </div>
+</section>
+{% endblock %}

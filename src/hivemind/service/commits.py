@@ -32,7 +32,7 @@ import pathspec
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from .entries import _default_project, _iso, _load, _visibility, resolve_project, short_id
+from .entries import COLS, FROM, _default_project, _iso, _load, _visibility, resolve_project, short_id
 from .errors import InvalidArgument, NotFound
 from .model import Caller, to_utc
 
@@ -296,8 +296,9 @@ async def suggestions(conn: AsyncConnection, caller: Caller, row) -> list[dict]:
          WHERE c.project_id = :p AND c.committed_at BETWEEN :a AND :b
            AND NOT EXISTS (SELECT 1 FROM entry_commits ec JOIN entries e ON e.id = ec.entry_id
                             WHERE ec.sha = c.sha AND e.kind = 'change')
+           AND NOT EXISTS (SELECT 1 FROM dismissed_suggestions d WHERE d.entry_id = :i AND d.sha = c.sha)
          ORDER BY abs(extract(epoch FROM c.committed_at - :t)) LIMIT 50
-    """), {"p": row["project_id"], "a": row["created_at"] - SUGGEST_WINDOW,
+    """), {"p": row["project_id"], "i": row["id"], "a": row["created_at"] - SUGGEST_WINDOW,
            "b": row["created_at"] + SUGGEST_WINDOW, "t": row["created_at"]})).mappings().all()
     spec = pathspec.PathSpec.from_lines("gitignore", list(row["paths"]))
     out = []
@@ -306,6 +307,38 @@ async def suggestions(conn: AsyncConnection, caller: Caller, row) -> list[dict]:
         if hits:
             out.append({**_commit_dict(r, files=5), "matching_files": hits[:5]})
     return out[:5]
+
+
+async def dismiss_suggestion(conn: AsyncConnection, caller: Caller, entry_id: str, sha: str) -> None:
+    caller.require("write")
+    row = await _load(conn, caller, entry_id)
+    await conn.execute(text("""
+        INSERT INTO dismissed_suggestions (entry_id, sha, dismissed_by) VALUES (:e, :s, :c)
+        ON CONFLICT DO NOTHING
+    """), {"e": row["id"], "s": (sha or "").strip().lower(), "c": caller.client_id})
+
+
+async def open_suggestions(conn: AsyncConnection, caller: Caller, project: str, days: int = 30) -> list[dict]:
+    """Rule 4 across a project, for the Commits screen: recent change entries
+    with paths and no commits, each with the commits offered to it."""
+    caller.require("read")
+    proj = await resolve_project(conn, caller, project)
+    params: dict = {"p": proj["id"], "days": days}
+    vis = " AND ".join(_visibility(caller, params))
+    rows = (await conn.execute(text(f"""
+        SELECT {COLS} FROM {FROM}
+         WHERE e.project_id = :p AND e.kind = 'change' AND cardinality(e.paths) > 0 AND {vis}
+           AND e.archived_at IS NULL AND e.created_at > now() - make_interval(days => :days)
+           AND NOT EXISTS (SELECT 1 FROM entry_commits ec WHERE ec.entry_id = e.id)
+         ORDER BY e.created_at DESC LIMIT 50
+    """), params)).mappings().all()
+    out = []
+    for r in rows:
+        if s := await suggestions(conn, caller, r):
+            out.append({"entry": {"id": short_id(r["id"]), "title": r["title"], "author": r["author"],
+                                  "created_at": _iso(r["created_at"]), "paths": list(r["paths"])},
+                        "commits": s})
+    return out
 
 
 async def trigger_details(conn: AsyncConnection, entry_ids: list) -> dict:

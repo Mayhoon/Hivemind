@@ -12,7 +12,7 @@
       <div class="empty"><b>Nothing open here yet.</b>Entries appear when agents record changes, requirements, reminders and decisions — or add one with <kbd>C</kbd>.</div>
     {% endfor %}
   {% else %}
-    <div class="group">{{ total }} {{ 'result' if total == 1 else 'results' }}{% if f.q %} for “{{ f.q }}”{% if match in ('any', 'substring') %} <span class="n">· {{ 'partial matches' if match == 'any' else 'substring matches' }}</span>{% endif %}{% endif %}</div>
+    <div class="group">{{ total }} {{ ('archived ' if f.state == 'archived') ~ ('result' if total == 1 else 'results') }}{% if f.path %} <span class="n">· watching {{ f.path }}</span>{% endif %}{% if f.q %} for “{{ f.q }}”{% if match in ('any', 'substring') %} <span class="n">· {{ 'partial matches' if match == 'any' else 'substring matches' }}</span>{% endif %}{% endif %}</div>
     {% for e in hits %}{{ m.row(e) }}{% else %}
       <div class="empty"><b>No entries match.</b>Try fewer words, or switch Open / Closed / All.</div>
     {% endfor %}

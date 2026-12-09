@@ -9,6 +9,10 @@
   </div>
 </div>
 <div class="dbody">
+  {% if e.archived_at %}
+  <div class="notice arch">Archived {{ e.archived_at|ago }} ago: out of briefings and default search; <code>ask</code> still finds it.
+    <form hx-post="/entries/{{ e.short_id }}/unarchive" hx-target="#detail" style="display:inline"><button class="btn sm">Restore to working set</button></form></div>
+  {% endif %}
   <h1 class="{{ 'struck' if e.status in ('superseded', 'rejected') }}">{{ e.title }}</h1>
   <dl class="props k-{{ e.kind }}">
     <dt>Status</dt><dd>{% from "_macros.html" import status %}{{ status(e) }}</dd>
@@ -43,7 +47,6 @@
   </form>
   {% endif %}
 
-  {% if e.links %}
   <div class="h">Links</div>
   {% for l in e.links %}
     {% set rel = l.relation if l.direction == 'out' else {'implements':'implemented by','supersedes':'superseded by','blocks':'blocked by','relates_to':'relates to'}[l.relation] %}
@@ -53,7 +56,15 @@
       <span class="sid" style="margin-left:auto">{{ l.short_id }}</span>
     </a>
   {% endfor %}
-  {% endif %}
+  <form class="linkform" hx-post="/entries/{{ e.short_id }}/links" hx-target="#detail">
+    {% if link_error is defined and link_error %}<div class="error" style="margin:0 0 6px">{{ link_error }}</div>{% endif %}
+    <select name="relation" style="width:auto">
+      {% for r, label in (('relates_to','relates to'),('implements','implements'),('blocks','blocks'),('supersedes','supersedes')) %}
+      <option value="{{ r }}">{{ label }}</option>{% endfor %}
+    </select>
+    <input name="target" placeholder="short id of the other entry" autocomplete="off" required pattern="[0-9a-fA-F\-]{6,36}">
+    <button class="btn sm">Link</button>
+  </form>
 
   {% if e.commits %}
   <div class="h">Commits</div>
@@ -72,6 +83,7 @@
       <span class="sha">{{ c.sha[:8] }}</span>
       <span class="m">{{ c.subject }}<span class="trig">{{ c.matching_files|join(', ') }}</span></span>
       <button class="btn sm">Link</button>
+      <button class="btn ghost sm" hx-post="/entries/{{ e.short_id }}/commits/dismiss" hx-target="#detail" title="Not this one; don't offer it again">Dismiss</button>
     </form>
   {% endfor %}
   {% endif %}
@@ -80,7 +92,8 @@
   <div class="h">History</div>
   {% for h in e.history %}
     {% set prev = e.history[loop.index] if loop.index < e.history|length else None %}
-    <div class="hist"><span class="v">v{{ h.version }}</span>
+    <div class="hist" hx-get="/entries/{{ e.short_id }}/diff/{{ h.version }}" hx-target="#diff-{{ h.version }}"
+         hx-swap="innerHTML" title="Show what changed{{ ' and restore' if h.version != e.version }}"><span class="v">v{{ h.version }}</span>
       <span>{{ h.changed_by }}
       {%- if not prev %} created
       {%- else %}
@@ -91,6 +104,7 @@
         {{ ' changed ' ~ (parts|join(', ') if parts else 'details') }}
       {%- endif %}</span>
       <span class="when" style="margin-left:auto" title="{{ h.changed_at|date }}">{{ h.changed_at|ago }}</span></div>
+    <div id="diff-{{ h.version }}"></div>
   {% endfor %}
   {% endif %}
 

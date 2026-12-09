@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% set active = 'settings' %}
+{% block title %}Settings · {{ project }} · Hivemind{% endblock %}
+{% block appclass %}two{% endblock %}
+{% block content %}
+<section class="main">
+  <div class="top">
+    <span class="crumb">{{ project }} / <b>Project settings</b></span>
+    <div class="right"><a class="btn ghost" href="/overview?project={{ project }}">Overview</a><a class="btn" href="/entries?project={{ project }}">Entries</a></div>
+  </div>
+  <div class="page">
+    {% if notice %}<div class="notice">{{ notice }}</div>{% endif %}
+    {% if error %}<div class="error">{{ error }}</div>{% endif %}
+
+    <div class="card">
+      <h2>Project</h2>
+      <p class="sub">The slug is what agents and the commit hook pass, so it never changes. A project is a name: it may span several repositories, or none.</p>
+      <form method="post" hx-boost="false">
+        <div class="grid2">
+          <div class="field"><label>Name</label><input name="name" value="{{ proj.name }}"></div>
+          <div class="field"><label>Slug</label><input value="{{ proj.slug }}" disabled></div>
+        </div>
+        <div class="field"><label>Description</label><input name="description" value="{{ proj.description or '' }}"></div>
+        <div class="actions"><span style="color:var(--text-3);font-size:12px">Group: {{ proj.grp }}</span><span style="flex:1"></span><button class="btn primary">Save</button></div>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>Commits</h2>
+      <p class="sub">{% if commit_stats.n %}{{ commit_stats.n }} commit{{ 's' if commit_stats.n != 1 }} reported from {{ commit_stats.repos }} repositor{{ 'ies' if commit_stats.repos != 1 else 'y' }}, the last {{ commit_stats.last.isoformat()|ago }} ago. <a href="/commits?project={{ project }}" style="color:var(--text)">Open commits</a>{% else %}No commits reported yet.{% endif %}</p>
+      <p style="color:var(--text-2);margin:0 0 8px">Install the pre-push hook once per clone. It reports pushed commits and their files, so reminders watching those files reach the next briefing. It never blocks a push.</p>
+      <pre class="snippet" id="hook-text">{{ hook_setup }}</pre>
+      <div class="actions"><span style="flex:1"></span><button type="button" class="btn" onclick="navigator.clipboard.writeText(document.getElementById('hook-text').textContent);toast('Hook setup copied')">Copy hook setup</button></div>
+    </div>
+
+    <div class="card">
+      <h2>Agent snippet</h2>
+      <p class="sub">Paste into the repository's <code>CLAUDE.md</code> or <code>AGENTS.md</code>, so agents ask for a briefing before they start.</p>
+      <pre class="snippet" id="snippet-text">{{ snippet }}</pre>
+      <div class="actions"><span style="flex:1"></span><button type="button" class="btn" onclick="navigator.clipboard.writeText(document.getElementById('snippet-text').textContent);toast('Snippet copied')">Copy snippet</button></div>
+    </div>
+
+    <div class="card">
+      <h2>Search</h2>
+      {% set s = semantic_status() %}
+      <p class="sub" style="margin-bottom:6px"><span class="sem {{ s.state }}" style="display:inline-flex;padding:0;margin:0"><span class="pip"></span></span> {{ s.label }}{% if embed %}: <code>{{ embed.model }}</code> via {{ embed.cfg.provider }}, {{ embed.dims }} dimensions{% endif %}.</p>
+      {% if s.state == 'down' %}<p style="color:var(--text-3);margin:0 0 6px">{{ s.title }}</p>{% endif %}
+      {% if pending is not none %}<p style="color:var(--text-3);margin:0">{{ pending }} entr{{ 'ies' if pending != 1 else 'y' }} waiting to be embedded (all projects). Keyword search covers them meanwhile.</p>
+      {% else %}<p style="color:var(--text-3);margin:0">No embedding model is configured (<code>EMBED_PROVIDER</code>), so search matches words only.</p>{% endif %}
+    </div>
+
+    <div class="card">
+      <h2>Retention</h2>
+      <p class="sub" style="margin-bottom:6px">Changes older than {{ archive_days }} days, and closed requirements, reminders and decisions untouched that long, move to the archive: out of briefings and default search, still found by <code>ask</code>. A change linked to anything still open stays. Restore from <a href="/entries?project={{ project }}&state=archived" style="color:var(--text)">Entries › Archived</a>.</p>
+      <p style="color:var(--text-3);margin:0">Deleted entries stay in the trash for {{ trash_days }} days.</p>
+    </div>
+
+    <div class="card">
+      <h2>Trash</h2>
+      {% if trash %}
+      <table class="t" style="max-width:none">
+        <thead><tr><th>Entry</th><th>Kind</th><th>Deleted</th><th>Removed in</th><th></th></tr></thead>
+        <tbody>
+        {% for e in trash %}
+          <tr><td><span class="sid" style="margin-right:8px">{{ e.short_id }}</span>{{ e.title }}</td><td>{{ e.kind }}</td>
+            <td class="when" style="text-align:left">{{ e.deleted_at|ago }} ago</td><td>{{ e.days_left }} day{{ 's' if e.days_left != 1 }}</td>
+            <td style="text-align:right"><form method="post" action="/trash/{{ e.short_id }}/restore?back=/projects/{{ project }}/settings" hx-boost="false"><button class="btn sm">Restore</button></form></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% else %}<p class="sub" style="margin:0">Nothing deleted in the last {{ trash_days }} days.</p>{% endif %}
+    </div>
+  </div>
+</section>
+{% endblock %}
