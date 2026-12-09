@@ -6,14 +6,14 @@ Agents connect over HTTP with their own token; people browse and edit the
 same memory in a web UI.
 
 The design is in the spec (v0.1, 9 Dec 2026). This repository is at
-**milestone 2 of 6**.
+**milestone 3 of 6**.
 
 | Milestone | State |
 |---|---|
 | 1. Core: Compose, schema and migrations, token auth, create/get/update/status tools, keyword search | **done** |
 | 2. Briefing: `get_briefing`, due and snooze logic, path globs, briefing resource | **done** |
-| 3. Semantic search: embedding providers and worker, HNSW, RRF merge, `ask` | next |
-| 4. Git: mirror fetch, commit import, linking rules, `recent_commits` | |
+| 3. Semantic search: embedding providers and worker, HNSW, RRF merge, `ask` | **done**; not yet run against the real model |
+| 4. Git: mirror fetch, commit import, linking rules, `recent_commits` | next |
 | 5. Web UI: overview, commits, settings, history diff and restore | Entries and Clients screens exist already |
 | 6. Hardening: testcontainers suite, nightly backup, client setup docs | |
 
@@ -26,10 +26,21 @@ cp .env.example .env      # then fill in the three secrets
 docker compose up -d --build
 ```
 
-This starts the app on `127.0.0.1:8000` (MCP at `/mcp`, web UI at `/`) and
-Postgres with pgvector. Migrations run when the app starts. On an empty
-database, `BOOTSTRAP_ADMIN_TOKEN` becomes the first admin client: sign in to
-the web UI with it.
+This starts the app on `127.0.0.1:8000` (MCP at `/mcp`, web UI at `/`),
+Postgres with pgvector, and Ollama on the GPU (needs the NVIDIA Container
+Toolkit). Migrations run when the app starts. On an empty database,
+`BOOTSTRAP_ADMIN_TOKEN` becomes the first admin client: sign in to the web UI
+with it.
+
+Pull the embedding model once (about 640 MB):
+
+```bash
+docker compose exec ollama ollama pull qwen3-embedding:0.6b
+```
+
+Until it answers, search is keyword only and says `semantic: false`; the line
+above your name in the web UI shows which, and why. If that model is not
+available, use `EMBED_MODEL=bge-m3` (also 1024 dimensions).
 
 Publish it inside the tailnet only:
 
@@ -92,7 +103,8 @@ returns to the briefing when that time passes.
 | Tool | Does |
 |---|---|
 | `get_briefing` | Everything relevant before a task (above) |
-| `search` | Keyword search with filters (project, kinds, status, tags, paths, since) |
+| `ask` | Answers a question in one call: the best entries in full, their links and commits, or `found: false` |
+| `search` | Hybrid search with filters (project, kinds, status, tags, paths, since) |
 | `get_entry` | Full entry with links, commits and the last 5 versions; takes the 8-character short id |
 | `list_projects` | Projects this client may access, with open-item counts |
 | `record_change` | A change you made, with paths, commits and the requirements it implements |
@@ -104,12 +116,39 @@ returns to the briefing when that time passes.
 Errors come back as JSON with a code: `not_found`, `forbidden`,
 `version_conflict`, `invalid_status`, `invalid_argument`.
 
-**Search until milestone 3** is keyword only (`semantic: false`). The spec's
-keyword side (websearch plus prefix matching, `simple` configuration) needs
-every word, so a plain-language question rarely matches. Until vectors exist,
-it falls back to any-word matching, then to a substring match, and reports
-which in `match`. The any-word step ignores short and common English and German
-words; otherwise "the" and "in" would match almost every entry.
+## Search
+
+Every search runs a keyword query and a vector query under the same filters
+and merges the two top-50 lists by reciprocal rank fusion (k = 60). Keywords
+catch class names and ticket IDs; vectors catch the same idea in other words
+or in German. `match` says what the keyword side found (`all` words, a
+`substring`, or nothing, so only `vector` hits remain).
+
+A background worker embeds each entry's title, tags and body, and re-embeds
+when they change or the model does. Writes never wait for it. When the model
+is down, search is keyword only, says `semantic: false` with the reason, and
+then also accepts entries that match any meaningful word of the query. That
+step ignores short and common English and German words.
+
+`EMBED_PROVIDER` picks the backend: `ollama` (default), `openai_compatible`
+(`EMBED_BASE_URL`, `EMBED_API_KEY`), `sentence_transformers` (in-process;
+`uv sync --extra local`), or `none`. Changing `EMBED_DIMS` rebuilds the
+embeddings table and re-embeds at the next start.
+
+## ask
+
+`ask(question, project?, kinds?, max_entries = 5, hops = 1)` gives an agent
+what it needs to answer, and the agent writes the answer. It returns the top
+hits in full, the entries linked to them (`hops` steps, at most 2), the
+current decision at the end of any supersedes chain, and every entry's
+commits. Superseded and rejected entries carry a `warning`. The answer fits in
+12,000 characters, and linked entries are cut before hits.
+
+A hit must pass a minimum score: a keyword match on every word, or cosine
+similarity of at least `EMBED_MIN_SIMILARITY` (0.5). When nothing passes, the
+archive is searched too, and if still nothing passes, `found` is false and no
+entries come back, so the agent says it does not know. The threshold is a
+first guess; tune it once the real model runs.
 
 ## Develop
 
@@ -121,7 +160,9 @@ uv run hivemind serve    # reads .env; DATABASE_URL defaults to the db container
 ```
 
 The tests run against a real Postgres: the service rules, the MCP tools over
-HTTP with real tokens, and the web UI's sign-in and guards. They do not run
+HTTP with real tokens, and the web UI's sign-in and guards. No model runs in
+them: a small fake embedder maps a few English and German words onto shared
+dimensions, and the three providers are tested against mocked HTTP. They do not run
 JavaScript, so a change to the UI's behaviour still needs a look in a browser.
 
 Layout: `service/` is plain Python with no MCP or HTTP types and holds every
@@ -134,3 +175,8 @@ rule; `mcp_server.py` and `web/` are thin layers over it.
 - The project selector shows only the `private` group. Group management comes
   with the work group.
 - The UI design mock is `design/ui-mock.html`.
+- Semantic search has not yet run against the real Qwen3 model. The two
+  similarity thresholds (`EMBED_MIN_SIMILARITY`, `EMBED_SEARCH_FLOOR`) are
+  guesses until it has.
+- The spec lists the `pgvector` Python package; vectors are passed as text
+  literals instead, which needs no codec registration with asyncpg.

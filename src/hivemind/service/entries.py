@@ -1,4 +1,4 @@
-"""Entries: create, read, update, status, links, keyword search.
+"""Entries: create, read, update, status, links, hybrid search.
 
 Every function takes an open connection (the caller owns the transaction)
 and a Caller, and checks scope, project access and edit rights itself, so
@@ -11,6 +11,7 @@ on anyone else's it may only set the status and add notes. Admin edits all.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Iterable
 from uuid import UUID
@@ -19,6 +20,7 @@ import pathspec
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from .. import embeddings
 from .errors import Forbidden, InvalidArgument, NotFound, VersionConflict
 from .model import (
     INITIAL_STATUS, OPEN_STATUSES, RELATIONS, Caller, check_kind, check_priority,
@@ -227,8 +229,8 @@ async def list_projects(conn: AsyncConnection, caller: Caller) -> list[dict]:
 _COMMON = set("""
 a an and are as at be but by can do does for from has have how i if in into is it its me my no not
 of on or our so than that the their them then there these this to us was we were what when where
-which who why will with you your
-aber als am an auch auf aus bei bin bis da das dass dem den der des die du durch ein eine einem
+which who why will with you your may might must shall should would could
+aber darf dürfen kann können muss müssen soll sollen als am an auch auf aus bei bin bis da das dass dem den der des die du durch ein eine einem
 einen einer es für hat ich ihr im in ist ja kann mit nach nicht noch nur oder sich sie sind so um
 und uns von vor war was wenn wie wir wird zu zum zur
 """.split())
@@ -241,34 +243,43 @@ def _prefix_query(q: str, op: str) -> str | None:
     return f" {op} ".join(f"{w}:*" for w in words) if words else None
 
 
-async def search(
-    conn: AsyncConnection,
-    caller: Caller,
-    query: str = "",
-    *,
-    project: str | None = None,
-    kinds: Iterable[str] | None = None,
-    status: Iterable[str] | None = None,
-    tags: Iterable[str] | None = None,
-    paths: Iterable[str] | None = None,
-    since=None,
-    limit: int = 10,
-    offset: int = 0,
-    include_archived: bool = False,
-    global_only: bool = False,
-) -> dict:
-    """Keyword search (milestone 1; the vector side and the rank fusion come
-    in milestone 3).
+def meaningful_words(q: str) -> list[str]:
+    return [w for w in (w.lower() for w in _WORD.findall(q or "")) if len(w) > 2 and w not in _COMMON]
 
-    The spec's keyword side is websearch_to_tsquery('simple') plus prefix
-    matching of every word. Both demand every word, so a question in plain
-    language ("why do stock events go through Kafka?") rarely matches until
-    the vector side exists. Until then the chain falls back to any-word prefix
-    matching, then to a substring match, and says which one answered in
-    `match`.
-    """
-    caller.require("read")
-    limit = max(1, min(int(limit), 200))
+
+def _coverage(row, words: list[str]) -> float:
+    """Share of the question's meaningful words that an entry contains, as a
+    prefix of one of its words (the same rule as the keyword side)."""
+    if not words:
+        return 0.0
+    tokens = {t.lower() for t in _WORD.findall(f"{row['title']} {' '.join(row['tags'])} {row['body']}")}
+    return sum(1 for w in words if any(t.startswith(w) for t in tokens)) / len(words)
+
+
+RRF_K = 60
+SIDE_TOP = 50     # each side contributes its top 50 (spec, Search)
+
+
+@dataclass
+class Candidate:
+    row: Any
+    snippet: str = ""
+    kw_rank: int | None = None       # 1-based position in the keyword list
+    sim: float | None = None         # cosine similarity, vector side
+    score: float = 0.0               # reciprocal rank fusion
+
+
+@dataclass
+class Retrieval:
+    candidates: list[Candidate]
+    total: int
+    match: str                       # all | any | substring | vector | none
+    semantic: bool
+    semantic_note: str | None = None
+
+
+async def _filters(conn, caller: Caller, *, project=None, kinds=None, status=None, tags=None, since=None,
+                   include_archived=False, global_only=False) -> tuple[list[str], dict]:
     params: dict = {}
     where = _visibility(caller, params)
     if global_only:
@@ -292,74 +303,160 @@ async def search(
         where.append("e.updated_at >= :since")
     if not include_archived:
         where.append("e.archived_at IS NULL")
+    return where, params
 
-    path_list = clean_paths(paths)
-    # Glob matching happens in Python, so over-fetch when it will filter.
-    fetch = 500 if path_list else limit + offset
 
-    async def run(match_sql: str | None, extra: dict, rank_sql: str, snippet_sql: str):
-        w = list(where) + ([match_sql] if match_sql else [])
-        sql = f"""
-            SELECT {COLS}, {rank_sql} AS score, {snippet_sql} AS snippet
-              FROM {FROM} WHERE {' AND '.join(w)}
-             ORDER BY {'score DESC, ' if match_sql else ''}e.updated_at DESC
-             LIMIT :fetch
-        """
-        count_sql = f"SELECT count(*) FROM {FROM} WHERE {' AND '.join(w)}"
+_PLAIN_SNIPPET = "left(regexp_replace(e.body, '\\s+', ' ', 'g'), 200)"
+
+
+async def _retrieve(conn, where: list[str], params: dict, q: str, *, fetch: int = SIDE_TOP) -> Retrieval:
+    """Hybrid retrieval (spec, Search): a keyword list and a vector list under
+    the same filters, merged by reciprocal rank fusion with k = 60.
+
+    Keyword side: websearch_to_tsquery plus every word as a prefix, all words
+    required. Without vectors a plain question rarely matches every word, so
+    then (and only then) it falls back to any meaningful word. With no hit on
+    either side, a substring match on title and body is the last resort.
+    """
+    sem = embeddings.current()
+    qvec = await sem.embed_query(q) if sem is not None else None
+    semantic = qvec is not None
+    note = None
+    if not semantic:
+        note = "no embedding provider is configured" if sem is None else (sem.error or "the embedding model is starting")
+
+    async def run(match_sql: str, extra: dict, rank_sql: str, snippet_sql: str, n: int):
+        w = " AND ".join(where + [match_sql])
         p = {**params, **extra}
-        rows = (await conn.execute(text(sql), {**p, "fetch": fetch})).mappings().all()
-        total = (await conn.execute(text(count_sql), p)).scalar_one()
+        rows = (await conn.execute(text(f"""
+            SELECT {COLS}, {rank_sql} AS score, {snippet_sql} AS snippet FROM {FROM}
+             WHERE {w} ORDER BY score DESC, e.updated_at DESC LIMIT :fetch
+        """), {**p, "fetch": n})).mappings().all()
+        total = (await conn.execute(text(f"SELECT count(*) FROM {FROM} WHERE {w}"), p)).scalar_one()
         return rows, total
 
-    plain_snippet = "left(regexp_replace(e.body, '\\s+', ' ', 'g'), 200)"
-    match_mode = "all"
+    kw_rows, kw_total, match = [], 0, "none"
+    for mode, op in (("all", "&"), ("any", "|")):
+        if mode == "any" and semantic:
+            break
+        pq = _prefix_query(q, op)
+        if mode == "any" and not pq:
+            break
+        tsq = ("(websearch_to_tsquery('simple', :q)" + (" || to_tsquery('simple', :pq))" if pq else ")")
+               if mode == "all" else "to_tsquery('simple', :pq)")
+        kw_rows, kw_total = await run(
+            f"e.search_tsv @@ {tsq}", {"q": q, "pq": pq}, f"ts_rank_cd(e.search_tsv, {tsq})",
+            f"ts_headline('simple', e.body, {tsq}, 'MaxWords=35, MinWords=12, StartSel=**, StopSel=**')", fetch)
+        if kw_rows:
+            match = mode
+            break
+
+    vec_rows = []
+    if semantic:
+        # Filtered HNSW scans can stop short of `fetch` rows; let pgvector keep scanning.
+        await conn.execute(text("SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)"))
+        vparams = {**params, "qv": embeddings.vector_literal(qvec), "model": sem.model, "fetch": SIDE_TOP}
+        vec_rows = (await conn.execute(text(f"""
+            SELECT {COLS}, 1 - (em.embedding <=> CAST(:qv AS vector)) AS sim, {_PLAIN_SNIPPET} AS snippet
+              FROM {FROM} JOIN embeddings em ON em.entry_id = e.id AND em.model = :model
+             WHERE {' AND '.join(where)}
+             ORDER BY em.embedding <=> CAST(:qv AS vector) LIMIT :fetch
+        """), vparams)).mappings().all()
+        vec_rows = [r for r in vec_rows if r["sim"] >= sem.cfg.floor]
+
+    by_id: dict = {}
+    for rank, r in enumerate(kw_rows, 1):
+        by_id[r["id"]] = Candidate(r, r["snippet"] or "", kw_rank=rank, score=1 / (RRF_K + rank))
+    for rank, r in enumerate(vec_rows, 1):
+        c = by_id.get(r["id"])
+        if c is None:
+            c = by_id[r["id"]] = Candidate(r, r["snippet"] or "")
+        c.sim = float(r["sim"])
+        c.score += 1 / (RRF_K + rank)
+    if not kw_rows and vec_rows:
+        match = "vector"
+    total = kw_total + sum(1 for c in by_id.values() if c.kw_rank is None)
+
+    if not by_id:
+        like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        rows, total = await run("(e.title ILIKE :like OR e.body ILIKE :like)", {"like": like},
+                                "0::real", _PLAIN_SNIPPET, fetch)
+        for rank, r in enumerate(rows, 1):
+            by_id[r["id"]] = Candidate(r, r["snippet"] or "", kw_rank=rank, score=1 / (RRF_K + rank))
+        match = "substring" if rows else "none"
+
+    cands = sorted(by_id.values(), key=lambda c: (-c.score, -c.row["updated_at"].timestamp()))
+    return Retrieval(cands, total, match, semantic, note)
+
+
+def _filter_paths(cands: list, path_list: list[str]) -> list:
+    def hits(globs: list[str]) -> bool:
+        if not globs:
+            return False
+        spec = pathspec.PathSpec.from_lines("gitignore", globs)
+        return any(spec.match_file(p) for p in path_list)
+    return [c for c in cands if hits(list(c.row["paths"]))]
+
+
+async def search(
+    conn: AsyncConnection,
+    caller: Caller,
+    query: str = "",
+    *,
+    project: str | None = None,
+    kinds: Iterable[str] | None = None,
+    status: Iterable[str] | None = None,
+    tags: Iterable[str] | None = None,
+    paths: Iterable[str] | None = None,
+    since=None,
+    limit: int = 10,
+    offset: int = 0,
+    include_archived: bool = False,
+    global_only: bool = False,
+) -> dict:
+    """Hybrid search (keyword plus vector, merged by RRF); keyword only, with
+    semantic: false, while no embedding model is available. `match` says what
+    the keyword side found: all words, any word (keyword-only mode), a
+    substring, or nothing so that only vector hits remain ("vector")."""
+    caller.require("read")
+    limit = max(1, min(int(limit), 200))
+    where, params = await _filters(conn, caller, project=project, kinds=kinds, status=status, tags=tags,
+                                   since=since, include_archived=include_archived, global_only=global_only)
+    path_list = clean_paths(paths)
+    # Glob matching happens in Python, so over-fetch when it will filter.
+    fetch = 500 if path_list else max(SIDE_TOP, limit + offset)
     q = (query or "").strip()
+
     if not q:
-        match_mode = "none"
-        rows, total = await run(None, {}, "NULL::real", plain_snippet)
+        rows = (await conn.execute(text(f"""
+            SELECT {COLS}, {_PLAIN_SNIPPET} AS snippet FROM {FROM} WHERE {' AND '.join(where)}
+             ORDER BY e.updated_at DESC LIMIT :fetch
+        """), {**params, "fetch": fetch})).mappings().all()
+        total = (await conn.execute(text(f"SELECT count(*) FROM {FROM} WHERE {' AND '.join(where)}"),
+                                    params)).scalar_one()
+        res = Retrieval([Candidate(r, r["snippet"] or "", score=None) for r in rows], total, "none", False,
+                        "an empty query lists entries by date")
     else:
-        rows, total = [], 0
-        for mode, op in (("all", "&"), ("any", "|")):
-            pq = _prefix_query(q, op)
-            tsq = "(websearch_to_tsquery('simple', :q)" + (" || to_tsquery('simple', :pq))" if pq else ")")
-            if mode == "any" and not pq:
-                break
-            if mode == "any":
-                tsq = "to_tsquery('simple', :pq)"
-            rows, total = await run(
-                f"e.search_tsv @@ {tsq}", {"q": q, "pq": pq},
-                f"ts_rank_cd(e.search_tsv, {tsq})",
-                f"ts_headline('simple', e.body, {tsq}, 'MaxWords=35, MinWords=12, StartSel=**, StopSel=**')",
-            )
-            match_mode = mode
-            if rows:
-                break
-        if not rows:
-            like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-            rows, total = await run("(e.title ILIKE :like OR e.body ILIKE :like)", {"like": like},
-                                    "0::real", plain_snippet)
-            match_mode = "substring"
+        res = await _retrieve(conn, where, params, q, fetch=fetch)
 
+    cands = res.candidates
     if path_list:
-        def hits(globs: list[str]) -> bool:
-            if not globs:
-                return False
-            spec = pathspec.PathSpec.from_lines("gitignore", globs)
-            return any(spec.match_file(p) for p in path_list)
-        rows = [r for r in rows if hits(list(r["paths"]))]
-        total = len(rows)
-
-    page = rows[offset: offset + limit]
-    return {
-        "total": total,
-        "match": match_mode,
-        "semantic": False,   # vector search arrives with milestone 3
+        cands = _filter_paths(cands, path_list)
+        res.total = len(cands)
+    page = cands[offset: offset + limit]
+    out = {
+        "total": res.total,
+        "match": res.match,
+        "semantic": res.semantic,
         "hits": [
-            {**entry_dict(r, full=False), "snippet": r["snippet"] or "",
-             "score": round(float(r["score"]), 4) if r["score"] is not None else None}
-            for r in page
+            {**entry_dict(c.row, full=False), "snippet": c.snippet,
+             "score": round(c.score, 4) if c.score is not None else None}
+            for c in page
         ],
     }
+    if q and not res.semantic:
+        out["semantic_note"] = res.semantic_note
+    return out
 
 
 # ---- writes ----------------------------------------------------------------

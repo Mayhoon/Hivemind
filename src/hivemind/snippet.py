@@ -11,6 +11,8 @@ projects: code changes, requirements, reminders and decisions.
   on due reminders.
 - Before editing files you did not pass, call `get_briefing` again with those
   paths; reminders are tied to paths and only surface when asked.
+- For a question about why something is the way it is or what was decided,
+  call `ask`. If it returns found: false, nothing is recorded; say so.
 - When you finish a change, `record_change` with what changed and why, the
   paths you touched, and the commit SHAs if you pushed.
 - Record lasting choices with `record_decision`, new requirements with

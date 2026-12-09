@@ -23,7 +23,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
-from .. import db
+from .. import db, embeddings
 from ..config import Settings
 from ..service import Caller, HivemindError, admin, entries
 from ..service.model import KINDS, STATUSES
@@ -62,6 +62,19 @@ def _hue(slug: str) -> str:
     return f"hsl({h} 70% 65%)"
 
 
+def _semantic_status() -> dict:
+    """The rail's search line: is meaning-based search on, and if not, why."""
+    sem = embeddings.current()
+    if sem is None:
+        return {"state": "off", "label": "Keyword search only",
+                "title": "EMBED_PROVIDER=none: no embedding model is configured"}
+    if sem.state == "ok":
+        return {"state": "ok", "label": "Semantic search on", "title": f"{sem.model} via {sem.cfg.provider}, {sem.dims} dimensions"}
+    if sem.state == "starting":
+        return {"state": "starting", "label": "Semantic search starting", "title": f"Waiting for {sem.model}"}
+    return {"state": "down", "label": "Keyword search only", "title": f"{sem.model}: {sem.error}"}
+
+
 def _date(iso: str | None) -> str:
     return datetime.fromisoformat(iso).strftime("%d %b %Y, %H:%M UTC") if iso else ""
 
@@ -96,7 +109,8 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
     templates = Jinja2Templates(directory=HERE / "templates")
     env = templates.env
     env.filters.update(markdown=_markdown, ago=_ago, date=_date, hue=_hue)
-    env.globals.update(KINDS=KINDS, STATUSES=STATUSES, public_url=settings.public_url)
+    env.globals.update(KINDS=KINDS, STATUSES=STATUSES, public_url=settings.public_url,
+                       semantic_status=_semantic_status)
 
     async def current(request: Request) -> Caller | None:
         cid = request.session.get("cid")

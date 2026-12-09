@@ -2,7 +2,10 @@
 # 127.0.0.1:8000 inside the tailnet with `tailscale serve`; nothing here
 # listens on a public interface.
 #
-# Ollama (embeddings on the GPU) joins in milestone 3.
+# Ollama serves the embedding model on the GPU (NVIDIA Container Toolkit).
+# The app does not wait for it: until the model answers, search is
+# keyword-only and says semantic: false. Pull the model once:
+#   docker compose exec ollama ollama pull qwen3-embedding:0.6b
 
 services:
   hivemind:
@@ -18,6 +21,23 @@ services:
     depends_on:
       db:
         condition: service_healthy
+
+  ollama:
+    image: ollama/ollama
+    restart: unless-stopped
+    environment:
+      # Keep the model loaded; a cold load on every query would blow the 5 s budget.
+      OLLAMA_KEEP_ALIVE: "-1"
+    volumes:
+      - ollama:/root/.ollama
+    # No published port: only the app talks to it, at http://ollama:11434.
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
 
   db:
     image: pgvector/pgvector:pg17
@@ -40,3 +60,4 @@ services:
 volumes:
   pgdata:
   mirrors:
+  ollama:

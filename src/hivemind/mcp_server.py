@@ -1,8 +1,8 @@
 """The MCP side: tools agents use to read and write the shared memory.
 
-Milestones 1 and 2: the create, get, update and status tools, link_entries,
-list_projects, keyword search, and get_briefing with its resource. ask and
-recent_commits follow in milestones 3 and 4.
+Milestones 1 to 3: the create, get, update and status tools, link_entries,
+list_projects, hybrid search, get_briefing with its resource, and ask.
+recent_commits follows in milestone 4.
 
 Tool descriptions cost context in every agent session, so each docstring says
 when to use the tool and no more.
@@ -21,7 +21,7 @@ from pydantic import Field
 
 from . import __version__, db
 from .auth import HivemindTokenVerifier
-from .service import Caller, HivemindError, admin, briefing, entries
+from .service import Caller, HivemindError, admin, ask as ask_service, briefing, entries
 from .snippet import INSTRUCTIONS
 
 Project = Annotated[str | None, Field(description="Project slug. Omit to use this client's default project.")]
@@ -77,6 +77,17 @@ def build_mcp(public_url: str | None = None) -> FastMCP:
         return await _run(briefing.get_briefing, slug)
 
     @mcp.tool
+    async def ask(
+        question: Annotated[str, Field(description="The question, in plain words.")],
+        project: Annotated[str | None, Field(description="Project slug; includes its group's global entries.")] = None,
+        kinds: list[Kind] | None = None,
+        max_entries: Annotated[int, Field(ge=1, le=20)] = 5,
+        hops: Annotated[int, Field(ge=0, le=2, description="How many link steps to follow from each hit.")] = 1,
+    ) -> dict:
+        """Answer a question from the memory: the best-matching entries in full, their linked entries and commits. found: false means nothing recorded answers it; say so instead of guessing."""
+        return await _run(ask_service.ask, question, project=project, kinds=kinds, max_entries=max_entries, hops=hops)
+
+    @mcp.tool
     async def search(
         query: Annotated[str, Field(description="Plain words, names or IDs. Empty lists the newest entries.")] = "",
         project: Annotated[str | None, Field(description="Project slug; includes its group's global entries.")] = None,
@@ -88,7 +99,7 @@ def build_mcp(public_url: str | None = None) -> FastMCP:
         limit: Annotated[int, Field(ge=1, le=50)] = 10,
         include_archived: bool = False,
     ) -> dict:
-        """Find entries by keywords. Returns ranked hits with a snippet; use get_entry for the full text."""
+        """Find entries by meaning and keywords. Returns ranked hits with a snippet; use get_entry for the full text."""
         return await _run(entries.search, query, project=project, kinds=kinds, status=status, tags=tags,
                           paths=paths, since=since, limit=limit, include_archived=include_archived)
 

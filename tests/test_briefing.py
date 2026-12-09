@@ -124,7 +124,7 @@ async def test_task_matches(conn, world, shop):
     task = section(b, "Related to your task")
     assert "Checkout uses the new tax table" in task
     assert "Introduce the stock consumer" not in task
-    assert "some words" in b
+    assert "some of its words" in b
 
     # Entries listed above are not repeated as task matches.
     b2 = await briefing.get_briefing(conn, a, "shop", task="TLS cert renewal")

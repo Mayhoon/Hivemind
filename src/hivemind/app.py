@@ -3,13 +3,14 @@ people, both over the same service layer."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
 from starlette.applications import Starlette
 from starlette.routing import Mount
 
-from . import db
+from . import db, embeddings
 from .config import settings
 from .mcp_server import build_mcp
 from .service import admin
@@ -30,14 +31,28 @@ def create_app() -> Starlette:
     )
     web = build_web(s, allowed_hosts)
 
+    sem = embeddings.configure(embeddings.config_from_env())
+
     @asynccontextmanager
     async def lifespan(app):
         async with db.engine().begin() as conn:
             if await admin.bootstrap_admin(conn, s.bootstrap_admin_token):
                 log.warning("created the first admin client from BOOTSTRAP_ADMIN_TOKEN")
-        async with mcp_app.lifespan(app):
-            yield
-        await db.dispose()
+        stop = asyncio.Event()
+        # Embedding never blocks a request: the worker runs beside the app,
+        # and search goes keyword-only whenever it reports the model down.
+        worker = asyncio.create_task(embeddings.run_worker(db.engine(), sem, stop)) if sem else None
+        try:
+            async with mcp_app.lifespan(app):
+                yield
+        finally:
+            stop.set()
+            if worker:
+                await asyncio.wait({worker}, timeout=10)
+                worker.cancel()
+            if sem:
+                await sem.provider.aclose()
+            await db.dispose()
 
     # The MCP app owns /mcp and the auth metadata it publishes under
     # /.well-known; the web app owns the rest. A Mount would strip the prefix

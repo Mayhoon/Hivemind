@@ -28,7 +28,9 @@ def server(world):
     port = _free_port()
     proc = subprocess.Popen(
         [sys.executable, "-m", "hivemind.cli", "serve", "--port", str(port)], cwd=ROOT,
-        env={**os.environ, "PUBLIC_URL": f"http://localhost:{port}"},
+        # Ollama configured but unreachable: the fallback path agents hit when the GPU box is down.
+        env={**os.environ, "PUBLIC_URL": f"http://localhost:{port}", "EMBED_PROVIDER": "ollama",
+             "EMBED_BASE_URL": "http://127.0.0.1:9"},
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
     )
     base = f"http://localhost:{port}"
@@ -65,7 +67,7 @@ async def test_mcp_round_trip(server, world):
     token = world["agent-b"]["token"]
     async with Client(f"{server}/mcp", auth=BearerAuth(token)) as c:
         names = {t.name for t in await c.list_tools()}
-        assert names == {"get_briefing", "search", "get_entry", "list_projects", "record_change",
+        assert names == {"get_briefing", "ask", "search", "get_entry", "list_projects", "record_change",
                          "add_requirement", "add_reminder", "record_decision", "update_entry",
                          "set_status", "link_entries"}
         assert "get_briefing" in (c.instructions or "")
@@ -82,6 +84,12 @@ async def test_mcp_round_trip(server, world):
 
         found = _data(await c.call_tool("search", {"query": "qwen3", "project": "hivemind"}))
         assert found["hits"][0]["id"] == made["id"]
+        assert found["semantic"] is False and found["semantic_note"]
+
+        answer = _data(await c.call_tool("ask", {"question": "which embedding model, qwen3?", "project": "hivemind"}))
+        assert answer["found"] and answer["entries"][0]["id"] == made["id"] and answer["semantic"] is False
+        nothing = _data(await c.call_tool("ask", {"question": "zzqx flurble", "project": "hivemind"}))
+        assert nothing["found"] is False and nothing["entries"] == []
 
         # Structured errors reach the agent with their code.
         res = await c.call_tool("update_entry", {"id": made["short_id"], "version": 7, "body": "x"},

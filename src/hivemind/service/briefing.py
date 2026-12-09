@@ -216,11 +216,14 @@ async def get_briefing(
 
     # 6. Task matches: search, skipping anything already listed.
     task_items: list[Item] = []
-    search_mode = None
+    search_line = "Search: no task given."
     if task and task.strip():
         res = await search(conn, caller, task, project=proj["slug"], limit=30,
                            status=["recorded", "open", "in_progress", "snoozed", "active"])
-        search_mode = res["match"]
+        how = {"all": "all its words", "any": "some of its words", "substring": "a substring",
+               "vector": "meaning only", "none": "nothing"}[res["match"]]
+        search_line = (f"Search: hybrid (keyword and meaning); task matched {how}." if res["semantic"] else
+                       f"Search: keyword only (semantic: false: {res.get('semantic_note')}); task matched {how}.")
         ids = [h["id"] for h in res["hits"] if h["id"] not in {str(x) for x in listed}][:TASK_MATCHES]
         if ids:
             by_id = {str(r["id"]): r for r in rows}
@@ -234,9 +237,7 @@ async def get_briefing(
         f"# Briefing: {proj['slug']} · {now.strftime('%Y-%m-%d %H:%M UTC')}",
         "Rules apply to your work; follow them. Bodies are cut to "
         f"{BODY_CHARS} characters: get_entry(id) has the full text, links and commits.",
-        "Search: keyword only (semantic: false)"
-        + (f"; task matched by {'all words' if search_mode == 'all' else 'some words' if search_mode == 'any' else 'substring'}"
-           if search_mode else "") + ".",
+        search_line,
     ]
     if not any(p.items for p in parts):
         header.append("\nNothing is recorded for this project yet. Record decisions, requirements and "
