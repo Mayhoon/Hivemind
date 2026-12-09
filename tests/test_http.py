@@ -141,12 +141,12 @@ async def test_report_endpoint(server, world):
     token = world["agent-a"]["token"]
     sha = "4" * 40
     log = f"\x1e{sha}\x1fMax\x1f2026-12-09T12:00:00+01:00\x1fTouch the README\x1f\n\nREADME.md\n"
-    r = httpx.post(f"{server}/api/commits", content=log.encode(), headers={"X-Hivemind-Project": "deltistore"})
+    r = httpx.post(f"{server}/api/commits", content=log.encode(), headers={"X-Hivemind-Project": "webshop"})
     assert r.status_code == 401
-    h = {"Authorization": f"Bearer {token}", "X-Hivemind-Project": "deltistore", "X-Hivemind-Repo": "shop"}
+    h = {"Authorization": f"Bearer {token}", "X-Hivemind-Project": "webshop", "X-Hivemind-Repo": "shop"}
     r = httpx.post(f"{server}/api/commits", content=log.encode(), headers=h)
     assert r.status_code == 200 and r.json()["new"] == 1
-    r = httpx.post(f"{server}/api/commits", json={"project": "deltistore", "commits": [
+    r = httpx.post(f"{server}/api/commits", json={"project": "webshop", "commits": [
         {"sha": "5" * 40, "committed_at": "2026-12-09T13:00:00Z", "files": ["a.py"]}]},
         headers={"Authorization": f"Bearer {token}"})
     assert r.json()["new"] == 1

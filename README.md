@@ -5,6 +5,10 @@ memory per project: code changes, requirements, reminders and decisions.
 Agents connect over HTTP with their own token; people browse and edit the
 same memory in a web UI.
 
+It is for private projects. Work projects are not a goal of it and are kept
+out of it; that is a decision recorded in its own memory, not a missing
+feature.
+
 The design is in the spec (v0.1, 9 Dec 2026). This repository is at
 **milestone 6 of 6**: everything in the spec's v1 is built.
 
@@ -278,8 +282,8 @@ rule; `mcp_server.py` and `web/` are thin layers over it.
 
 - htmx is loaded from unpkg.com, so the UI needs internet access in the
   browser. It should be served from `/static` instead.
-- The project selector shows only the `private` group. Group management comes
-  with the work group.
+- The schema has project groups, but there is one, `private`, and the UI has
+  no group management. Nothing needs more: work projects stay out.
 - The UI design mock is `design/ui-mock.html`.
 - Deleting entries happens from the entry's detail pane, while the trash
   lives in Project settings; the spec puts deleting there too. Global entries

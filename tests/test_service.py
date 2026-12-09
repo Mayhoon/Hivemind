@@ -9,13 +9,13 @@ async def test_kinds_statuses_and_default_project(conn, world):
     a = world["agent-a"]["caller"]
     ch = await entries.create_entry(conn, a, "change", title="Add stock event consumer",
                                     body="Consumes `StockChanged` from Kafka.", paths=["src/stock/**"])
-    assert ch["status"] == "recorded" and ch["project"] == "deltistore" and ch["author"] == "agent-a"
+    assert ch["status"] == "recorded" and ch["project"] == "webshop" and ch["author"] == "agent-a"
     req = await entries.create_entry(conn, a, "requirement", title="Stock events are idempotent", body="", priority="high")
     assert req["status"] == "open" and req["priority"] == "high"
     rem = await entries.create_entry(conn, a, "reminder", title="Rotate the Kafka creds", use_default_project=False)
     assert rem["project"] is None          # no project = global
     dec = await entries.create_entry(conn, a, "decision", title="Stock events go through Kafka",
-                                     body="Not REST polling: ordering matters.", project="deltistore")
+                                     body="Not REST polling: ordering matters.", project="webshop")
     assert dec["status"] == "active" and dec["history"][0]["version"] == 1
 
     with pytest.raises(InvalidStatus):
@@ -86,19 +86,19 @@ async def test_keyword_search(conn, world):
     # Filters.
     assert (await entries.search(conn, a, "", tags=["wareneingang"]))["total"] == 1
     assert all(h["kind"] == "decision" for h in (await entries.search(conn, a, "", kinds=["decision"]))["hits"])
-    hits = (await entries.search(conn, a, "", project="deltistore", paths=["src/stock/consumer/Main.java"]))["hits"]
+    hits = (await entries.search(conn, a, "", project="webshop", paths=["src/stock/consumer/Main.java"]))["hits"]
     assert [h["title"] for h in hits] == ["Add stock event consumer"]
-    assert (await entries.search(conn, a, "", project="deltistore", paths=["README.md"]))["total"] == 0
+    assert (await entries.search(conn, a, "", project="webshop", paths=["README.md"]))["total"] == 0
 
 
 async def test_project_allow_list(conn, world):
     a, limited = world["agent-a"]["caller"], world["hm-only"]["caller"]
-    secret = await entries.create_entry(conn, a, "decision", title="Deltistore-only rule", project="deltistore")
+    secret = await entries.create_entry(conn, a, "decision", title="Webshop-only rule", project="webshop")
     with pytest.raises(NotFound):
         await entries.get_entry(conn, limited, secret["id"])
     with pytest.raises(NotFound):
-        await entries.create_entry(conn, limited, "change", title="x", project="deltistore")
-    assert "deltistore" not in [p["slug"] for p in await entries.list_projects(conn, limited)]
+        await entries.create_entry(conn, limited, "change", title="x", project="webshop")
+    assert "webshop" not in [p["slug"] for p in await entries.list_projects(conn, limited)]
     assert all(h["project"] in ("hivemind", None) for h in (await entries.search(conn, limited, ""))["hits"])
 
 
@@ -113,7 +113,7 @@ async def test_short_ids(conn, world):
 async def test_board(conn, world):
     a = world["agent-a"]["caller"]
     await entries.create_entry(conn, a, "reminder", title="Due yesterday", due_at="2020-01-01",
-                               project="deltistore", use_default_project=False)
-    sections = {s["key"]: s for s in await entries.board(conn, a, project="deltistore")}
+                               project="webshop", use_default_project=False)
+    sections = {s["key"]: s for s in await entries.board(conn, a, project="webshop")}
     assert any(i["title"] == "Due yesterday" and "overdue" in i["flags"] for i in sections["attention"]["items"])
     assert "decisions" in sections and "changes" in sections

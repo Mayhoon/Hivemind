@@ -20,7 +20,7 @@ async def _admin(conn):
 async def test_restore_an_earlier_version(conn, world):
     a = world["agent-a"]["caller"]
     e = await entries.create_entry(conn, a, "reminder", title="First title", body="one\ntwo",
-                                   project="deltistore", use_default_project=False)
+                                   project="webshop", use_default_project=False)
     e = await entries.update_entry(conn, a, e["id"], e["version"], title="Second title", body="one\nTWO")
     e = await entries.set_status(conn, a, e["id"], "done")
     assert e["version"] == 3
@@ -41,11 +41,11 @@ async def test_trash_and_undo(conn, world):
     a = world["agent-a"]["caller"]
     me = await _admin(conn)
     e = await entries.create_entry(conn, a, "decision", title="Deleted then restored",
-                                   project="deltistore", use_default_project=False)
+                                   project="webshop", use_default_project=False)
     await entries.delete_entry(conn, me, e["id"])
     with pytest.raises(NotFound):
         await entries.get_entry(conn, a, e["id"])
-    assert e["short_id"] in [t["short_id"] for t in await retention.trash(conn, me, "deltistore")]
+    assert e["short_id"] in [t["short_id"] for t in await retention.trash(conn, me, "webshop")]
     with pytest.raises(Forbidden):
         await retention.restore_deleted(conn, a, e["id"])
 
@@ -62,7 +62,7 @@ async def test_trash_and_undo(conn, world):
 async def test_archive_rules(conn, world):
     a = world["agent-a"]["caller"]
     me = await _admin(conn)
-    mk = lambda kind, title, **kw: entries.create_entry(conn, a, kind, title=title, project="deltistore",
+    mk = lambda kind, title, **kw: entries.create_entry(conn, a, kind, title=title, project="webshop",
                                                          use_default_project=False, **kw)
     old_change = await mk("change", "Old change, nothing open")
     kept_change = await mk("change", "Old change implementing open work")
@@ -81,7 +81,7 @@ async def test_archive_rules(conn, world):
     assert state == {old_change["id"]: True, kept_change["id"]: False, open_req["id"]: False, closed["id"]: True}
 
     # Archived entries are their own view, and restoring keeps them out for another period.
-    found = await entries.search(conn, a, "", project="deltistore", archived_only=True, limit=200)
+    found = await entries.search(conn, a, "", project="webshop", archived_only=True, limit=200)
     assert {old_change["id"], closed["id"]} <= {h["id"] for h in found["hits"]}
     await retention.restore_archived(conn, me, closed["id"])
     await retention.archive_old(conn, days=180)

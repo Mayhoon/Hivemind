@@ -89,12 +89,12 @@ ROOT_CALLER = Caller(client_id=None, name="setup", scopes=frozenset({"admin"})) 
 async def world(engine):
     """Two projects and three clients: two agents and a read-only one."""
     async with engine.begin() as conn:
-        await admin.create_project(conn, ROOT_CALLER, "deltistore", "Deltistore")
+        await admin.create_project(conn, ROOT_CALLER, "webshop", "Webshop")
         await admin.create_project(conn, ROOT_CALLER, "hivemind", "Hivemind")
         clients = {}
         for name, scopes, default, projects in (
-            ("agent-a", ("read", "write"), "deltistore", ()),
-            ("agent-b", ("read", "write"), "deltistore", ()),
+            ("agent-a", ("read", "write"), "webshop", ()),
+            ("agent-b", ("read", "write"), "webshop", ()),
             ("reader", ("read",), None, ()),
             ("hm-only", ("read", "write"), "hivemind", ("hivemind",)),
         ):

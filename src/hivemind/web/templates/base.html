@@ -19,8 +19,8 @@
 <dialog id="new-project">
   <form method="post" action="/projects" hx-boost="false">
     <h2>New project</h2>
-    <div class="field"><label for="np-name">Name</label><input type="text" id="np-name" name="name" required placeholder="Deltistore"></div>
-    <div class="field"><label for="np-slug">Slug</label><input type="text" id="np-slug" name="slug" required pattern="[a-z0-9][a-z0-9\-_]*" placeholder="deltistore">
+    <div class="field"><label for="np-name">Name</label><input type="text" id="np-name" name="name" required placeholder="Minecraft mod"></div>
+    <div class="field"><label for="np-slug">Slug</label><input type="text" id="np-slug" name="slug" required pattern="[a-z0-9][a-z0-9\-_]*" placeholder="minecraft-mod">
       <span class="hint">What agents pass as <code>project</code>. Lower-case, no spaces.</span></div>
     <div class="field"><label for="np-desc">Description</label><input type="text" id="np-desc" name="description"></div>
     <div class="actions"><span style="flex:1"></span><button type="button" class="btn ghost" onclick="this.closest('dialog').close()">Cancel</button><button class="btn primary">Create</button></div>
