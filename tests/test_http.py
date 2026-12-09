@@ -65,9 +65,15 @@ async def test_mcp_round_trip(server, world):
     token = world["agent-b"]["token"]
     async with Client(f"{server}/mcp", auth=BearerAuth(token)) as c:
         names = {t.name for t in await c.list_tools()}
-        assert names == {"search", "get_entry", "list_projects", "record_change", "add_requirement",
-                         "add_reminder", "record_decision", "update_entry", "set_status", "link_entries"}
-        assert "record_change" in (c.instructions or "")
+        assert names == {"get_briefing", "search", "get_entry", "list_projects", "record_change",
+                         "add_requirement", "add_reminder", "record_decision", "update_entry",
+                         "set_status", "link_entries"}
+        assert "get_briefing" in (c.instructions or "")
+
+        brief = await c.call_tool("get_briefing", {"project": "hivemind", "paths": ["src/x.py"], "task": "anything"})
+        assert brief.content[0].text.startswith("# Briefing: hivemind")
+        res = await c.read_resource("hivemind://projects/hivemind/briefing")
+        assert res[0].text.startswith("# Briefing: hivemind")
 
         made = _data(await c.call_tool("record_decision", {
             "title": "Embeddings use Qwen3-Embedding-0.6B", "body": "Multilingual, 1024 dims.",

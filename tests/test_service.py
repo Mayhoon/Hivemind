@@ -86,9 +86,9 @@ async def test_keyword_search(conn, world):
     # Filters.
     assert (await entries.search(conn, a, "", tags=["wareneingang"]))["total"] == 1
     assert all(h["kind"] == "decision" for h in (await entries.search(conn, a, "", kinds=["decision"]))["hits"])
-    hits = (await entries.search(conn, a, "", paths=["src/stock/consumer/Main.java"]))["hits"]
+    hits = (await entries.search(conn, a, "", project="deltistore", paths=["src/stock/consumer/Main.java"]))["hits"]
     assert [h["title"] for h in hits] == ["Add stock event consumer"]
-    assert (await entries.search(conn, a, "", paths=["README.md"]))["total"] == 0
+    assert (await entries.search(conn, a, "", project="deltistore", paths=["README.md"]))["total"] == 0
 
 
 async def test_project_allow_list(conn, world):

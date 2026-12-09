@@ -220,8 +220,24 @@ async def list_projects(conn: AsyncConnection, caller: Caller) -> list[dict]:
     ]
 
 
+# The 'simple' configuration keeps every word (so code names and German
+# survive), which means "the" and "in" match almost everything. In the
+# any-word fallback that turned a question into a list of unrelated entries,
+# so there the common words are dropped. Requiring every word keeps them.
+_COMMON = set("""
+a an and are as at be but by can do does for from has have how i if in into is it its me my no not
+of on or our so than that the their them then there these this to us was we were what when where
+which who why will with you your
+aber als am an auch auf aus bei bin bis da das dass dem den der des die du durch ein eine einem
+einen einer es für hat ich ihr im in ist ja kann mit nach nicht noch nur oder sich sie sind so um
+und uns von vor war was wenn wie wir wird zu zum zur
+""".split())
+
+
 def _prefix_query(q: str, op: str) -> str | None:
     words = [w.lower() for w in _WORD.findall(q)]
+    if op == "|":
+        words = [w for w in words if len(w) > 2 and w not in _COMMON]
     return f" {op} ".join(f"{w}:*" for w in words) if words else None
 
 
@@ -455,6 +471,19 @@ async def update_entry(conn: AsyncConnection, caller: Caller, entry_id: str, ver
             value = to_utc(value)
         sets.append(f"{name} = :{name}")
         params[name] = value
+    if row["kind"] == "reminder":
+        # Validate only a snooze being set now. Editing the title of a
+        # reminder whose snooze already ended must not trip over its old date.
+        new_status = params.get("status", row["status"])
+        new_until = fields.get("snoozed_until")
+        sets = [s for s in sets if not s.startswith("snoozed_until")]
+        params.pop("snoozed_until", None)
+        if new_until is not None or (new_status == "snoozed" and row["status"] != "snoozed"):
+            params["snoozed_until"] = _check_snooze(new_status, new_until)
+            sets.append("snoozed_until = :snoozed_until")
+        elif new_status != "snoozed" and row["snoozed_until"] is not None:
+            params["snoozed_until"] = None
+            sets.append("snoozed_until = :snoozed_until")
     if not sets:
         return await get_entry(conn, caller, str(row["id"]))
     await _bump(conn, caller, row, sets, params)
@@ -486,10 +515,24 @@ async def set_status(conn: AsyncConnection, caller: Caller, entry_id: str, statu
             f"> **{caller.name}**, {stamp}: {status}\n>\n> " + note.strip().replace("\n", "\n> ")
         sets.append("body = :body")
     if row["kind"] == "reminder":
-        params["snoozed_until"] = to_utc(snoozed_until) if status == "snoozed" else None
+        params["snoozed_until"] = _check_snooze(status, snoozed_until)
         sets.append("snoozed_until = :snoozed_until")
     await _bump(conn, caller, row, sets, params)
     return await get_entry(conn, caller, str(row["id"]))
+
+
+def _check_snooze(status: str, until) -> datetime | None:
+    """A snoozed reminder needs a time to come back, and it must be ahead;
+    leaving 'snoozed' clears it. Without this a reminder snoozed with no
+    date would never reach a briefing again."""
+    if status != "snoozed":
+        return None
+    until = to_utc(until)
+    if until is None:
+        raise InvalidArgument("snoozing needs snoozed_until: when the reminder should come back")
+    if until <= datetime.now(timezone.utc):
+        raise InvalidArgument("snoozed_until must be in the future")
+    return until
 
 
 async def link_entries(conn: AsyncConnection, caller: Caller, from_id: str, to_id: str, relation: str) -> dict:
@@ -523,6 +566,22 @@ PRIORITY_ORDER = {"high": 0, "normal": 1, "low": 2}
 DUE_SOON_DAYS = 3
 
 
+def attention_flags(row, now: datetime) -> list[str]:
+    """Why an open entry needs attention now. Shared by the board and the
+    briefing so the UI and agents flag the same things."""
+    f = []
+    if row["triggered_at"]:
+        f.append("triggered")
+    if row["due_at"]:
+        if row["due_at"] <= now:
+            f.append("overdue")
+        elif (row["due_at"] - now).total_seconds() <= DUE_SOON_DAYS * 86400:
+            f.append("due_soon")
+    if row["status"] == "snoozed" and row["snoozed_until"] and row["snoozed_until"] <= now:
+        f.append("snooze_ended")
+    return f
+
+
 async def board(conn: AsyncConnection, caller: Caller, *, project: str | None = None,
                 global_only: bool = False, recent_days: int = 14, per_section: int = 50) -> list[dict]:
     """Open work grouped the way a person (and later get_briefing) reads it:
@@ -548,24 +607,9 @@ async def board(conn: AsyncConnection, caller: Caller, *, project: str | None = 
     """), params)).mappings().all()
 
     now = datetime.now(timezone.utc)
-    soon = now.timestamp() + DUE_SOON_DAYS * 86400
-
-    def flags(r) -> list[str]:
-        f = []
-        if r["triggered_at"]:
-            f.append("triggered")
-        if r["due_at"]:
-            if r["due_at"] <= now:
-                f.append("overdue")
-            elif r["due_at"].timestamp() <= soon:
-                f.append("due_soon")
-        if r["status"] == "snoozed" and r["snoozed_until"] and r["snoozed_until"] <= now:
-            f.append("snooze_ended")
-        return f
-
     sections = {k: [] for k in ("attention", "decisions", "requirements", "reminders", "changes")}
     for r in rows:
-        f = flags(r)
+        f = attention_flags(r, now)
         item = {**entry_dict(r), "flags": f}
         if r["kind"] == "reminder" and r["status"] == "snoozed" and "snooze_ended" not in f:
             continue                                   # still asleep

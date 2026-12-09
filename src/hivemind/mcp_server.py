@@ -1,8 +1,8 @@
 """The MCP side: tools agents use to read and write the shared memory.
 
-Milestone 1 ships the create, get, update and status tools, link_entries,
-list_projects and keyword search. get_briefing, ask and recent_commits follow
-in milestones 2 to 4, and the instructions below will name them then.
+Milestones 1 and 2: the create, get, update and status tools, link_entries,
+list_projects, keyword search, and get_briefing with its resource. ask and
+recent_commits follow in milestones 3 and 4.
 
 Tool descriptions cost context in every agent session, so each docstring says
 when to use the tool and no more.
@@ -21,22 +21,8 @@ from pydantic import Field
 
 from . import __version__, db
 from .auth import HivemindTokenVerifier
-from .service import Caller, HivemindError, admin, entries
-
-INSTRUCTIONS = """\
-Hivemind is the shared memory of every agent and tool working on these
-projects: code changes, requirements, reminders and decisions.
-
-- Before a task, `search` for it in the project (plain words work) to pick up
-  the rules, open requirements and reminders that apply.
-- When you finish a change, `record_change` with what changed and why, the
-  paths you touched and the commit SHAs if you pushed.
-- Record lasting choices with `record_decision`, new requirements with
-  `add_requirement`, and things someone must not forget with `add_reminder`.
-- Update an entry you wrote with `update_entry` (send the version you read).
-  On other clients' entries, use `set_status` with a note.
-- Never store secrets or credentials.
-"""
+from .service import Caller, HivemindError, admin, briefing, entries
+from .snippet import INSTRUCTIONS
 
 Project = Annotated[str | None, Field(description="Project slug. Omit to use this client's default project.")]
 Tags = Annotated[list[str] | None, Field(description="Short topic tags.")]
@@ -74,6 +60,21 @@ def build_mcp(public_url: str | None = None) -> FastMCP:
     )
 
     # ---- read ------------------------------------------------------------
+
+    @mcp.tool
+    async def get_briefing(
+        project: Project = None,
+        paths: Annotated[list[str] | None, Field(description="Repo-relative paths you plan to edit; entries watching them are included.")] = None,
+        task: Annotated[str | None, Field(description="The task in a sentence; related entries are included.")] = None,
+        since_days: Annotated[int, Field(ge=1, le=90, description="How far back recent changes go.")] = 7,
+    ) -> str:
+        """Call first, before any task: the project's rules, open requirements, due reminders, entries tied to your paths, recent changes and entries related to your task."""
+        return await _run(briefing.get_briefing, project, paths=paths, task=task, since_days=since_days)
+
+    @mcp.resource("hivemind://projects/{slug}/briefing", mime_type="text/markdown")
+    async def project_briefing(slug: str) -> str:
+        """The project's briefing, for clients that load resources at startup."""
+        return await _run(briefing.get_briefing, slug)
 
     @mcp.tool
     async def search(

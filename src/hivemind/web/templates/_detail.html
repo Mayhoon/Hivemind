@@ -27,16 +27,19 @@
 
   {% if e.kind != 'change' %}
   <div class="h">Status</div>
+  {% set sd = status_draft if status_draft is defined else {} %}
+  {% set cur = sd.status or e.status %}
   <form class="statusform" hx-post="/entries/{{ e.short_id }}/status" hx-target="#detail">
+    {% if status_error is defined and status_error %}<div class="error" style="margin:0">{{ status_error }}</div>{% endif %}
     <div class="rowf">
       <select name="status" style="width:auto" onchange="this.form.querySelector('.snooze').hidden = this.value !== 'snoozed'">
-        {% for s in STATUSES[e.kind] %}<option value="{{ s }}" {{ 'selected' if s == e.status }}>{{ s|replace('_',' ') }}</option>{% endfor %}
+        {% for s in STATUSES[e.kind] %}<option value="{{ s }}" {{ 'selected' if s == cur }}>{{ s|replace('_',' ') }}</option>{% endfor %}
       </select>
-      <input type="date" name="snoozed_until" class="snooze" {{ 'hidden' if e.status != 'snoozed' }} style="width:auto" title="Snooze until">
+      <input type="date" name="snoozed_until" class="snooze" {{ 'hidden' if cur != 'snoozed' }} style="width:auto" title="Snooze until">
       <span style="flex:1"></span>
       <button class="btn sm">Set status</button>
     </div>
-    <textarea name="note" rows="2" style="min-height:0" placeholder="Note (optional) — added to the body with a timestamp"></textarea>
+    <textarea name="note" rows="2" style="min-height:0" placeholder="Note (optional) — added to the body with a timestamp">{{ sd.note or '' }}</textarea>
   </form>
   {% endif %}
 

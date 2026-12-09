@@ -5,6 +5,10 @@
   <div class="top">
     <span class="crumb">{{ 'Global' if f.project == 'global' else (f.project or 'All projects') }} / <b>Entries</b></span>
     <div class="right">
+      {% if snippet is defined %}
+      <button type="button" class="btn ghost" onclick="document.getElementById('snippet-dialog').showModal()"
+              title="Instructions for this repository's CLAUDE.md or AGENTS.md">Agent snippet</button>
+      {% endif %}
       <a class="btn primary" href="/entries/new?{{ qs() }}" hx-get="/entries/new?project={{ f.project if f.project != 'global' }}&kind={{ f.kind }}"
          hx-target="#detail" hx-push-url="false" id="new-entry">+ New entry <kbd>C</kbd></a>
     </div>
@@ -38,6 +42,18 @@
 
   {% include "_list.html" %}
 </section>
+
+{% if snippet is defined %}
+<dialog id="snippet-dialog" style="width:min(640px,94vw)">
+  <h2>Agent snippet for {{ f.project }}</h2>
+  <p style="color:var(--text-3);margin:-8px 0 10px">Paste into the repository's <code>CLAUDE.md</code> or <code>AGENTS.md</code>, so agents ask for a briefing before they start.</p>
+  <pre class="snippet" id="snippet-text">{{ snippet }}</pre>
+  <div class="actions" style="margin-top:12px"><span style="flex:1"></span>
+    <button type="button" class="btn ghost" onclick="this.closest('dialog').close()">Close</button>
+    <button type="button" class="btn primary" onclick="navigator.clipboard.writeText(document.getElementById('snippet-text').textContent);toast('Snippet copied')">Copy</button>
+  </div>
+</dialog>
+{% endif %}
 
 <aside class="detail" id="detail">
   {% if entry %}{% include "_detail.html" %}{% else %}

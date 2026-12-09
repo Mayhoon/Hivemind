@@ -27,6 +27,7 @@ from .. import db
 from ..config import Settings
 from ..service import Caller, HivemindError, admin, entries
 from ..service.model import KINDS, STATUSES
+from ..snippet import agent_snippet
 
 HERE = Path(__file__).parent
 SESSION_DAYS = 7
@@ -190,6 +191,8 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
                 ctx = await page_context(conn, caller, request)
                 ctx.update(f=f, qs=lambda **o: query_string(f, **o), tab_counts=await entries.counts(
                     conn, caller, f["project"] or None))
+                if f["project"] not in ("", "global"):
+                    ctx["snippet"] = agent_snippet(f["project"])
                 ctx.update(await entry_list(conn, caller, f))
                 ctx["entry"] = await entries.get_entry(conn, caller, selected, history=20) if selected else None
             except HivemindError as e:
@@ -285,13 +288,19 @@ def build_web(settings: Settings, allowed_hosts: list[str]) -> Starlette:
         if caller is None:
             return to_login(request)
         form = await request.form()
-        async with db.engine().begin() as conn:
-            try:
+        try:
+            async with db.engine().begin() as conn:
                 entry = await entries.set_status(conn, caller, request.path_params["id"],
                                                  str(form.get("status", "")), note=str(form.get("note", "")) or None,
                                                  snoozed_until=str(form.get("snoozed_until", "")) or None)
-            except HivemindError as e:
-                return PlainTextResponse(e.message, e.http_status)
+        except HivemindError as e:
+            # Re-render with the message: htmx drops 4xx responses silently,
+            # so an error status here would look like a button that does nothing.
+            async with db.engine().connect() as conn:
+                entry = await entries.get_entry(conn, caller, request.path_params["id"], history=20)
+            return templates.TemplateResponse(request, "_detail.html", {
+                "entry": entry, "caller": caller, "status_error": e.message,
+                "status_draft": {"status": form.get("status"), "note": form.get("note", "")}})
         return templates.TemplateResponse(request, "_detail.html", {"entry": entry, "caller": caller},
                                           headers=_changed(entry["short_id"]))
 
