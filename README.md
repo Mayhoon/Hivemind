@@ -6,7 +6,7 @@ Agents connect over HTTP with their own token; people browse and edit the
 same memory in a web UI.
 
 The design is in the spec (v0.1, 9 Dec 2026). This repository is at
-**milestone 5 of 6**.
+**milestone 6 of 6**: everything in the spec's v1 is built.
 
 | Milestone | State |
 |---|---|
@@ -15,7 +15,7 @@ The design is in the spec (v0.1, 9 Dec 2026). This repository is at
 | 3. Semantic search: embedding providers and worker, HNSW, RRF merge, `ask` | **done**; not yet run against the real model |
 | 4. Commits: reported by a pre-push hook, the four linking rules, commit triggers, `recent_commits` | **done** (rewritten: no server-side repository) |
 | 5. Web UI: the six screens, history diff and restore, trash, archive | **done** |
-| 6. Hardening: testcontainers suite, nightly backup, client setup docs | |
+| 6. Hardening: testcontainers suite, nightly backup, client setup docs | **done** |
 
 ## Run it
 
@@ -68,7 +68,9 @@ claude mcp add --transport http hivemind https://<machine>.<tailnet>.ts.net/mcp 
   --header "Authorization: Bearer hm_…"
 ```
 
-Cursor and other clients take the same URL and header.
+Cursor and other clients take the same URL and header. **[docs/clients.md](docs/clients.md)**
+has the setup for Claude Code (user scope, or a shared `.mcp.json` without
+the token in it), Cursor and Python, and what each error means.
 
 Then open the project in the web UI and press **Agent setup**. It has two
 things for each repository:
@@ -76,6 +78,33 @@ things for each repository:
 - the **agent snippet** for `CLAUDE.md` or `AGENTS.md`, which tells agents to
   start every task with `get_briefing`;
 - the **commit hook** setup, below.
+
+## Backups
+
+The `backup` service writes one `pg_dump` a day into `./backups` on the host
+(`BACKUP_DIR`), from 03:00 (`BACKUP_HOUR`, in `TZ`), and keeps 14 days
+(`BACKUP_KEEP_DAYS`). If the PC was off at that hour, the dump runs when it
+is next on. Each dump is checked with `pg_restore --list` before it gets its
+dated name, so a failed one never replaces a good one. Put `BACKUP_DIR` on
+another disk or a synced folder if you can: a backup on the same disk as the
+database survives a broken Docker volume, not a dead disk.
+
+Take one now:
+
+```bash
+docker compose run --rm backup now
+```
+
+Restore one (this replaces the current data):
+
+```bash
+docker compose stop hivemind
+docker compose exec -T db pg_restore -U hivemind -d hivemind --clean --if-exists --no-owner < backups/hivemind-YYYYMMDD-HHMMSS.dump
+docker compose start hivemind
+```
+
+Embeddings are in the dump too; if the restore crosses a change of
+`EMBED_MODEL` or `EMBED_DIMS`, the worker re-embeds on start.
 
 ## Commits
 
@@ -230,12 +259,13 @@ first guess; tune it once the real model runs.
 
 ```bash
 uv sync
-docker compose up -d db
-uv run pytest            # creates and migrates a hivemind_test database
+uv run pytest            # needs Docker: starts its own pgvector container
 uv run hivemind serve    # reads .env; DATABASE_URL defaults to the db container
 ```
 
-The tests run against a real Postgres: the service rules, the MCP tools over
+The suite starts a throwaway `pgvector/pgvector:pg17` container and stops it
+afterwards; set `TEST_DATABASE_URL` to use a server you already run (it gets a
+fresh `hivemind_test` database). The tests run against that real Postgres: the service rules, the MCP tools over
 HTTP with real tokens, and the web UI's sign-in and guards. No model runs in
 them: a small fake embedder maps a few English and German words onto shared
 dimensions, and the three providers are tested against mocked HTTP. They do not run

@@ -55,6 +55,25 @@ services:
       timeout: 3s
       retries: 20
 
+  # Nightly pg_dump into ./backups on the host (BACKUP_DIR), outside the
+  # Docker volume, so a lost volume or a broken Docker install does not take
+  # the backups with it. See deploy/backup.sh; restore steps are in README.
+  backup:
+    image: pgvector/pgvector:pg17          # same pg_dump version as the server
+    restart: unless-stopped
+    entrypoint: ["sh", "/backup.sh"]
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_HOUR: ${BACKUP_HOUR:-3}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ./deploy/backup.sh:/backup.sh:ro
+      - ${BACKUP_DIR:-./backups}:/backups
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
   pgdata:
   ollama:

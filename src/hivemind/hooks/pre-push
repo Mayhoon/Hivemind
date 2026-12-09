@@ -16,7 +16,16 @@
 url=$(git config --get hivemind.url)
 project=$(git config --get hivemind.project)
 token=${HIVEMIND_TOKEN:-$(git config --get hivemind.token)}
-[ -n "$url" ] && [ -n "$project" ] && [ -n "$token" ] || exit 0
+# Installed but not set up: say which setting is missing. Exiting silently
+# here made a clone that never reported look exactly like one that did.
+missing=""
+[ -n "$url" ] || missing="$missing hivemind.url"
+[ -n "$project" ] || missing="$missing hivemind.project"
+[ -n "$token" ] || missing="$missing hivemind.token"
+if [ -n "$missing" ]; then
+    echo "hivemind: commits not reported; set with git config:$missing (the push goes on)" >&2
+    exit 0
+fi
 
 repo=$(basename "$(git rev-parse --show-toplevel 2>/dev/null)")
 remote=${1:-origin}

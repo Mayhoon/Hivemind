@@ -1,13 +1,15 @@
-"""Tests run against a real Postgres: a fresh `hivemind_test` database on the
-server DATABASE_URL (or .env's POSTGRES_PASSWORD) points at, migrated with
-Alembic exactly as the container does. Start it with `docker compose up -d db`.
+"""Tests run against a real Postgres with pgvector, migrated with Alembic
+exactly as the container does.
 
-Milestone 6 replaces this with testcontainers, so the suite needs no running
-database of its own.
+By default the suite starts its own throwaway `pgvector/pgvector:pg17`
+container (testcontainers), so it needs Docker and nothing else: no .env, no
+running Compose stack. Set TEST_DATABASE_URL to use a server you already run
+instead; a fresh `hivemind_test` database is then created on it.
 """
 
 from __future__ import annotations
 
+import asyncio
 import os
 import subprocess
 import sys
@@ -22,32 +24,52 @@ ROOT = Path(__file__).resolve().parent.parent
 os.chdir(ROOT)
 
 from hivemind import db  # noqa: E402
-from hivemind.config import database_url  # noqa: E402
 from hivemind.service import Caller, admin  # noqa: E402
 
-BASE_URL = database_url()
-TEST_URL = BASE_URL.rsplit("/", 1)[0] + "/hivemind_test"
-os.environ["DATABASE_URL"] = TEST_URL
-os.environ.setdefault("PUBLIC_URL", "http://localhost:8000")
+PG_IMAGE = "pgvector/pgvector:pg17"
 ADMIN_TOKEN = "hm_test-admin-token-0123456789abcdef"
 os.environ["BOOTSTRAP_ADMIN_TOKEN"] = ADMIN_TOKEN
+os.environ.setdefault("PUBLIC_URL", "http://localhost:8000")
+# The HTTP tests start the real server, which refuses to run without one.
+os.environ.setdefault("SECRET_KEY", "test-secret-key-only-for-the-pytest-suite-0123")
 
 
-@pytest.fixture(scope="session", autouse=True)
-def database():
-    import asyncio
+def _existing_server(url: str) -> str:
+    """A fresh hivemind_test database on a server someone already runs."""
+    base = url.rsplit("/", 1)[0]
 
     async def recreate():
-        maint = create_async_engine(BASE_URL.rsplit("/", 1)[0] + "/postgres", isolation_level="AUTOCOMMIT")
+        maint = create_async_engine(base + "/postgres", isolation_level="AUTOCOMMIT")
         async with maint.connect() as c:
             await c.execute(text("DROP DATABASE IF EXISTS hivemind_test WITH (FORCE)"))
             await c.execute(text("CREATE DATABASE hivemind_test"))
         await maint.dispose()
 
     asyncio.run(recreate())
-    subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=ROOT, check=True,
-                   env={**os.environ, "DATABASE_URL": TEST_URL})
-    yield TEST_URL
+    return base + "/hivemind_test"
+
+
+@pytest.fixture(scope="session", autouse=True)
+def database():
+    container = None
+    if os.environ.get("TEST_DATABASE_URL"):
+        url = _existing_server(os.environ["TEST_DATABASE_URL"])
+    else:
+        from testcontainers.community.postgres import PostgresContainer
+        container = PostgresContainer(PG_IMAGE, username="hivemind", password="hivemind",
+                                      dbname="hivemind_test", driver="asyncpg")
+        container.start()
+        url = container.get_connection_url()
+    # Set before anything reads it: the server the HTTP tests start inherits it,
+    # and config's .env loading only fills variables that are unset.
+    os.environ["DATABASE_URL"] = url
+    try:
+        subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=ROOT, check=True,
+                       env={**os.environ, "DATABASE_URL": url})
+        yield url
+    finally:
+        if container is not None:
+            container.stop()
 
 
 @pytest_asyncio.fixture(scope="session")

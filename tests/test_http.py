@@ -163,7 +163,10 @@ def _sh():
         return shutil.which("sh")
     git = shutil.which("git")
     cand = Path(git).resolve().parents[1] / "bin" / "sh.exe" if git else None
-    return str(cand) if cand and cand.exists() else None
+    if cand and cand.exists():
+        return str(cand)
+    # From Git Bash, git resolves to mingw64/bin/git.exe and the shell is on PATH.
+    return shutil.which("sh")
 
 
 @pytest.mark.skipif(not shutil.which("git") or not _sh() or not shutil.which("curl"), reason="needs git, sh and curl")

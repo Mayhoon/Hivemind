@@ -1,0 +1,4 @@
+# Shell scripts run inside Linux containers and on `sh`: a carriage return
+# breaks them, whatever core.autocrlf the clone uses.
+*.sh                     text eol=lf
+src/hivemind/hooks/*     text eol=lf
