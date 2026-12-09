@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hivemind-mcp"
+version = "0.1.0"
+description = "A long-term memory shared by every agent, served over MCP, with a web UI."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "mcp>=2,<3",
+    "starlette",
+    "uvicorn",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "httpx"]
+
+[project.scripts]
+hivemind = "hivemind.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+hivemind = ["static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
